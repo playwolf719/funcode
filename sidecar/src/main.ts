@@ -2,11 +2,17 @@ import { createInterface } from "node:readline";
 import { PROTOCOL_VERSION, isHostCommand } from "@testcline/protocol";
 import type { HostCommand, JsonValue, SidecarEvent } from "@testcline/protocol";
 import { ClineService } from "./cline/core.js";
-import { redirectConsoleToStderr, sendEvent, toJsonValue } from "./ipc/writer.js";
+import {
+  filterKnownAiSdkWarnings,
+  redirectConsoleToStderr,
+  sendEvent,
+  toJsonValue,
+} from "./ipc/writer.js";
 
 const SDK_VERSION = "0.0.64";
 
 redirectConsoleToStderr();
+filterKnownAiSdkWarnings();
 
 const service = new ClineService(sendEvent);
 const reader = createInterface({

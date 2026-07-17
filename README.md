@@ -15,9 +15,10 @@ Tauri WebView
                   └─ @cline/sdk / ClineCore
 ```
 
-The current implementation uses `ClineCore` in local mode. Read and search tools
-are automatically approved; file edits, patches, and shell commands require a
-decision from the desktop UI.
+The current implementation uses `ClineCore` in local mode. Each session uses
+one of three approval modes: Ask first prompts before every tool call, Auto
+approves the built-in workspace tools while prompting for unknown or external
+tools, and Full access runs all tools without approval prompts.
 
 ## Project structure
 
@@ -135,7 +136,7 @@ stderr and are bridged to the desktop as structured log events.
 - API keys from the default config are read only by the Node sidecar and are not
   sent to the WebView. The local config is excluded from Git.
 - Every session is scoped to the configured absolute workspace path.
-- Write, patch, and command tools require explicit approval.
+- Approval behavior is selected per session with Ask first, Auto, or Full access.
 
 For production, add OS-backed secret storage, native workspace selection,
 workspace path canonicalization, signed release binaries, and per-platform CI.

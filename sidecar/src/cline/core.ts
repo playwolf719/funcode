@@ -1,8 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { ClineCore } from "@cline/sdk";
-import type { CoreSessionEvent, StartSessionResult, ToolApprovalRequest } from "@cline/sdk";
-import type { SidecarEvent, StartSessionPayload } from "@testcline/protocol";
+import type {
+  CoreSessionEvent,
+  StartSessionResult,
+  ToolApprovalRequest,
+  ToolPolicy,
+} from "@cline/sdk";
+import type {
+  ApprovalMode,
+  SidecarEvent,
+  StartSessionPayload,
+} from "@testcline/protocol";
 import { ApprovalBridge } from "./approvals.js";
 import { resolveModelConnection } from "../config.js";
 import { toJsonValue } from "../ipc/writer.js";
@@ -99,14 +108,7 @@ export class ClineService {
             enabled: false,
           },
         },
-        toolPolicies: {
-          read_files: { autoApprove: true },
-          search_codebase: { autoApprove: true },
-          fetch_web_content: { autoApprove: true },
-          run_commands: { autoApprove: false },
-          editor: { autoApprove: false },
-          apply_patch: { autoApprove: false },
-        },
+        toolPolicies: toolPoliciesFor(payload.approvalMode ?? "auto"),
       })
       .then((result: StartSessionResult) => {
         this.emit({
@@ -195,4 +197,28 @@ export class ClineService {
     this.core = undefined;
     this.activeSessionId = undefined;
   }
+}
+
+function toolPoliciesFor(mode: ApprovalMode): Record<string, ToolPolicy> {
+  if (mode === "ask-first") {
+    return {
+      "*": { autoApprove: false },
+    };
+  }
+
+  if (mode === "full-access") {
+    return {
+      "*": { autoApprove: true },
+    };
+  }
+
+  return {
+    "*": { autoApprove: false },
+    read_files: { autoApprove: true },
+    search_codebase: { autoApprove: true },
+    fetch_web_content: { autoApprove: true },
+    run_commands: { autoApprove: true },
+    editor: { autoApprove: true },
+    apply_patch: { autoApprove: true },
+  };
 }

@@ -8,9 +8,12 @@ export type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue };
 
+export type ApprovalMode = "ask-first" | "auto" | "full-access";
+
 export interface StartSessionPayload {
   prompt: string;
   workspace: string;
+  approvalMode?: ApprovalMode;
   providerId?: string;
   modelId?: string;
   apiKey?: string;
@@ -124,6 +127,10 @@ function isStartSessionPayload(value: unknown): value is StartSessionPayload {
     isRecord(value) &&
     typeof value.prompt === "string" &&
     typeof value.workspace === "string" &&
+    (value.approvalMode === undefined ||
+      value.approvalMode === "ask-first" ||
+      value.approvalMode === "auto" ||
+      value.approvalMode === "full-access") &&
     (value.providerId === undefined || typeof value.providerId === "string") &&
     (value.modelId === undefined || typeof value.modelId === "string") &&
     (value.apiKey === undefined || typeof value.apiKey === "string") &&

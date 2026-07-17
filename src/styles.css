@@ -687,14 +687,12 @@ textarea:focus-visible,
   font-size: 10px;
 }
 
-.form-section,
-.policy {
+.form-section {
   padding: 22px 0;
   border-bottom: 1px solid var(--line);
 }
 
-.form-section .section-label,
-.policy .section-label {
+.form-section .section-label {
   margin-bottom: 18px;
   color: var(--steel);
 }
@@ -735,23 +733,6 @@ textarea:focus-visible,
   color: #788a90;
   font-size: 10px;
   line-height: 1.5;
-}
-
-.policy__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 35px;
-  color: #61747c;
-  border-bottom: 1px dotted #bdc8cc;
-  font-size: 11px;
-}
-
-.policy__row strong {
-  color: var(--ink);
-  font-family: var(--mono);
-  font-size: 9px;
-  text-transform: uppercase;
 }
 
 @keyframes pulse {

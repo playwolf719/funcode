@@ -1,5 +1,10 @@
 import "./styles.css";
-import type { JsonValue, SidecarEvent, StartSessionPayload } from "@testcline/protocol";
+import type {
+  ApprovalMode,
+  JsonValue,
+  SidecarEvent,
+  StartSessionPayload,
+} from "@testcline/protocol";
 import { AgentClient } from "./services/agent-client";
 import { appendAgentEvent, appendNotice, appendUserMessage } from "./features/chat/event-view";
 import { renderApproval } from "./features/approvals/approval-view";
@@ -19,6 +24,8 @@ const modelInput = requireElement<HTMLInputElement>("#model");
 const baseUrlField = requireElement<HTMLElement>("#base-url-field");
 const baseUrlInput = requireElement<HTMLInputElement>("#base-url");
 const apiKeyInput = requireElement<HTMLInputElement>("#api-key");
+const approvalModeInput = requireElement<HTMLSelectElement>("#approval-mode");
+const approvalModeNote = requireElement<HTMLElement>("#approval-mode-note");
 const runButton = requireElement<HTMLButtonElement>("#run-button");
 const stopButton = requireElement<HTMLButtonElement>("#stop-button");
 const statusDot = requireElement<HTMLElement>("#status-dot");
@@ -40,6 +47,7 @@ form.addEventListener("submit", (event) => {
 });
 
 providerInput.addEventListener("change", syncProviderFields);
+approvalModeInput.addEventListener("change", syncApprovalModeNote);
 
 stopButton.addEventListener("click", () => {
   if (!activeSessionId) {
@@ -61,6 +69,7 @@ promptInput.addEventListener("keydown", (event) => {
 
 async function initialize(): Promise<void> {
   syncProviderFields();
+  syncApprovalModeNote();
   setStatus("starting", "Starting agent");
   client.subscribe(handleSidecarEvent);
 
@@ -85,6 +94,7 @@ async function startSession(): Promise<void> {
   const payload: StartSessionPayload = {
     prompt: promptInput.value.trim(),
     workspace: workspaceInput.value.trim(),
+    approvalMode: approvalModeInput.value as ApprovalMode,
     providerId: optionalValue(providerInput.value),
     modelId: optionalValue(modelInput.value),
     apiKey: optionalValue(apiKeyInput.value),
@@ -145,7 +155,6 @@ function handleSidecarEvent(event: SidecarEvent): void {
   switch (event.type) {
     case "system.ready":
       setStatus("ready", `SDK ${event.sdkVersion}`);
-      appendNotice(transcript, `Cline SDK ${event.sdkVersion} is ready.`, "success");
       break;
     case "system.status":
       setStatus(event.status, event.detail ?? labelForStatus(event.status));
@@ -199,6 +208,17 @@ function setRunning(running: boolean): void {
       : "Start task";
   stopButton.hidden = !running;
   promptInput.disabled = running;
+  approvalModeInput.disabled = running || currentSessionId !== undefined;
+}
+
+function syncApprovalModeNote(): void {
+  const notes: Record<ApprovalMode, string> = {
+    "ask-first": "Every tool call asks for approval before it runs.",
+    auto: "Built-in workspace tools run automatically. External tools ask first.",
+    "full-access": "All tool calls run automatically without approval prompts.",
+  };
+
+  approvalModeNote.textContent = notes[approvalModeInput.value as ApprovalMode];
 }
 
 function setStatus(status: string, label: string): void {

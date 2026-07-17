@@ -76,7 +76,7 @@
             <p class="eyebrow">Ready when you are</p>
             <h2>Give the agent one concrete outcome.</h2>
             <p>
-              TestCline streams every step, pauses before write or shell actions, and
+              TestCline streams every step, follows your selected approval mode, and
               keeps work inside the selected directory.
             </p>
             <div class="empty-state__example">
@@ -164,20 +164,19 @@
           </label>
         </section>
 
-        <section class="policy">
-          <div class="section-label">Approval policy</div>
-          <div class="policy__row">
-            <span>Read and search</span>
-            <strong>Automatic</strong>
-          </div>
-          <div class="policy__row">
-            <span>Edit and patch</span>
-            <strong>Ask first</strong>
-          </div>
-          <div class="policy__row">
-            <span>Run commands</span>
-            <strong>Ask first</strong>
-          </div>
+        <section class="form-section">
+          <div class="section-label">Approval mode</div>
+          <label class="field" for="approval-mode">
+            <span>Mode</span>
+            <select id="approval-mode">
+              <option value="ask-first">Ask first</option>
+              <option value="auto" selected>Auto</option>
+              <option value="full-access">Full access</option>
+            </select>
+          </label>
+          <p class="field-note" id="approval-mode-note">
+            Built-in workspace tools run automatically. External tools ask first.
+          </p>
         </section>
       </aside>
     </div>
