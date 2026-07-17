@@ -1,0 +1,24 @@
+{
+  "name": "@testcline/sidecar",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build-sidecar.mjs",
+    "bundle": "node scripts/bundle.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@cline/sdk": "0.0.64",
+    "@testcline/protocol": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@yao-pkg/pkg": "6.21.0",
+    "esbuild": "^0.25.0",
+    "typescript": "~5.6.2"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "testcline",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "sidecar"
+  ],
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run typecheck && vite build",
+    "typecheck": "tsc --noEmit && npm run typecheck --workspace @testcline/sidecar",
+    "sidecar:build": "npm run build --workspace @testcline/sidecar",
+    "preview": "vite preview",
+    "tauri": "node scripts/tauri.mjs"
+  },
+  "dependencies": {
+    "@testcline/protocol": "*",
+    "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-opener": "^2"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "vite": "^6.0.3",
+    "typescript": "~5.6.2"
+  }
+}

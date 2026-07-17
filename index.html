@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="A focused desktop workbench for running Cline coding agents."
+    />
+    <title>TestCline</title>
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand__mark" aria-hidden="true">TC</span>
+          <div>
+            <strong>TestCline</strong>
+            <span>Agent workbench</span>
+          </div>
+        </div>
+
+        <nav class="nav" aria-label="Primary navigation">
+          <button class="nav__item nav__item--active" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 5h14v11H9l-4 3V5Z"></path>
+            </svg>
+            Tasks
+            <span class="nav__key">⌘1</span>
+          </button>
+          <button class="nav__item" type="button" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 6h16M4 12h16M4 18h10"></path>
+            </svg>
+            Sessions
+            <span class="nav__soon">Soon</span>
+          </button>
+        </nav>
+
+        <section class="sidebar__section" aria-labelledby="recent-heading">
+          <div class="section-label" id="recent-heading">Current session</div>
+          <div class="session-stub">
+            <span class="session-stub__index">01</span>
+            <div>
+              <strong id="session-label">NO SESSION</strong>
+              <span>Local runtime</span>
+            </div>
+          </div>
+        </section>
+
+        <div class="sidebar__footer">
+          <span class="status-dot" id="status-dot" data-status="starting"></span>
+          <div>
+            <strong id="status-label">Starting agent</strong>
+            <span>Rust-managed sidecar</span>
+          </div>
+        </div>
+      </aside>
+
+      <main class="workspace">
+        <header class="workspace__header">
+          <div>
+            <span class="eyebrow">Local coding agent</span>
+            <h1>Build with a visible trace.</h1>
+          </div>
+          <div class="header-status">
+            <span>Activity</span>
+            <strong id="activity-label">Connecting</strong>
+          </div>
+        </header>
+
+        <section class="transcript" id="transcript" aria-live="polite">
+          <div class="empty-state" id="empty-state">
+            <span class="empty-state__index">01</span>
+            <p class="eyebrow">Ready when you are</p>
+            <h2>Give the agent one concrete outcome.</h2>
+            <p>
+              TestCline streams every step, pauses before write or shell actions, and
+              keeps work inside the selected directory.
+            </p>
+            <div class="empty-state__example">
+              <span>Try</span>
+              “Inspect this Tauri project and propose the next smallest feature.”
+            </div>
+          </div>
+        </section>
+
+        <form class="composer" id="task-form">
+          <label for="prompt">Task</label>
+          <textarea
+            id="prompt"
+            rows="3"
+            placeholder="Describe the outcome you want…"
+            spellcheck="true"
+          ></textarea>
+          <div class="composer__footer">
+            <span><kbd>⌘</kbd><kbd>Enter</kbd> to start</span>
+            <div class="composer__actions">
+              <button class="button button--quiet" id="stop-button" type="button" hidden>
+                Stop
+              </button>
+              <button class="button button--primary" id="run-button" type="submit">
+                Start task
+              </button>
+            </div>
+          </div>
+        </form>
+      </main>
+
+      <aside class="inspector">
+        <header class="inspector__header">
+          <span class="eyebrow">Run configuration</span>
+          <span class="inspector__number">A–01</span>
+        </header>
+
+        <section class="form-section">
+          <div class="section-label">Workspace</div>
+          <label class="field" for="workspace">
+            <span>Directory</span>
+            <input id="workspace" type="text" placeholder="/path/to/project" />
+          </label>
+          <p class="field-note">File and command tools are scoped to this path.</p>
+        </section>
+
+        <section class="form-section">
+          <div class="section-label">Model connection</div>
+          <p class="field-note">
+            Leave fields blank to use <code>testcline.config.json</code>.
+          </p>
+          <label class="field" for="provider">
+            <span>Provider</span>
+            <select id="provider">
+              <option value="">Default config</option>
+              <option value="anthropic">Anthropic</option>
+              <option value="openai">OpenAI</option>
+              <option value="openai-compatible">OpenAI compatible</option>
+              <option value="google">Google</option>
+            </select>
+          </label>
+          <label class="field" for="model">
+            <span>Model</span>
+            <input id="model" type="text" placeholder="Use default config" />
+          </label>
+          <label class="field" id="base-url-field" for="base-url" hidden>
+            <span>Base URL</span>
+            <input
+              id="base-url"
+              type="url"
+              inputmode="url"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="https://api.example.com/v1"
+            />
+          </label>
+          <label class="field" for="api-key">
+            <span>API key</span>
+            <input
+              id="api-key"
+              type="password"
+              autocomplete="off"
+              placeholder="Use default config"
+            />
+          </label>
+        </section>
+
+        <section class="policy">
+          <div class="section-label">Approval policy</div>
+          <div class="policy__row">
+            <span>Read and search</span>
+            <strong>Automatic</strong>
+          </div>
+          <div class="policy__row">
+            <span>Edit and patch</span>
+            <strong>Ask first</strong>
+          </div>
+          <div class="policy__row">
+            <span>Run commands</span>
+            <strong>Ask first</strong>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </body>
+</html>
