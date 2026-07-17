@@ -1,6 +1,6 @@
-# TestCline
+# FunCode
 
-TestCline is a Tauri 2 desktop workbench that embeds the official Cline SDK in a
+FunCode is a Tauri 2 desktop workbench that embeds the official Cline SDK in a
 Rust-managed Node.js sidecar. The WebView never receives direct shell access:
 commands and events cross a small, versioned JSON-lines protocol.
 
@@ -123,6 +123,7 @@ Host commands include:
 Sidecar events include:
 
 - `system.ready` and `system.status`
+- `task.status` for per-task running, idle, and failed state
 - `command.result`
 - `agent.event`
 - `approval.requested`

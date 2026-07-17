@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "testcline",
+  "productName": "FunCode",
   "version": "0.1.0",
   "identifier": "com.dengchenbo.testcline",
   "build": {
@@ -13,7 +13,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "TestCline",
+        "title": "FunCode",
         "width": 1280,
         "height": 820,
         "minWidth": 980,

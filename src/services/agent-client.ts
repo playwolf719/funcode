@@ -62,7 +62,7 @@ export class AgentClient {
       throw new Error(
         `Agent protocol mismatch (app ${PROTOCOL_VERSION}, sidecar ${
           actualVersion ?? "unknown"
-        }). Rebuild the sidecar and restart TestCline.`,
+        }). Rebuild the sidecar and restart FunCode.`,
       );
     }
   }
@@ -98,7 +98,7 @@ export class AgentClient {
       type: "task.abort",
       payload: {
         taskId,
-        reason: "Cancelled in TestCline.",
+        reason: "Cancelled in FunCode.",
       },
     });
   }

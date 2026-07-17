@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { ClineCore } from "@cline/sdk";
 import type {
@@ -17,7 +16,7 @@ import { resolveModelConnection } from "../config.js";
 import { toJsonValue } from "../ipc/writer.js";
 
 const SYSTEM_PROMPT = [
-  "You are TestCline, a careful coding agent embedded in a Tauri desktop application.",
+  "You are FunCode, a careful coding agent embedded in a Tauri desktop application.",
   "Work only inside the configured workspace.",
   "Explain potentially destructive actions and wait for approval when policy requires it.",
   "Prefer small, verifiable changes and report the result clearly.",
@@ -25,7 +24,8 @@ const SYSTEM_PROMPT = [
 
 export class ClineService {
   private core: ClineCore | undefined;
-  private activeTaskId: string | undefined;
+  private initializePromise: Promise<void> | undefined;
+  private readonly activeTaskIds = new Set<string>();
   private readonly approvals: ApprovalBridge;
 
   constructor(private readonly emit: (event: SidecarEvent) => void) {
@@ -37,6 +37,18 @@ export class ClineService {
       return;
     }
 
+    if (!this.initializePromise) {
+      this.initializePromise = this.createCore();
+    }
+
+    try {
+      await this.initializePromise;
+    } finally {
+      this.initializePromise = undefined;
+    }
+  }
+
+  private async createCore(): Promise<void> {
     this.emit({
       type: "system.status",
       status: "starting",
@@ -44,7 +56,7 @@ export class ClineService {
     });
 
     this.core = await ClineCore.create({
-      clientName: "testcline-desktop",
+      clientName: "funcode-desktop",
       backendMode: "local",
       capabilities: {
         requestToolApproval: (request: ToolApprovalRequest) => this.approvals.request(request),
@@ -74,19 +86,14 @@ export class ClineService {
   async startTask(payload: StartTaskPayload): Promise<{ taskId: string }> {
     await this.initialize();
 
-    if (this.activeTaskId) {
-      throw new Error("A task is already running. Stop it before starting another one.");
+    if (this.activeTaskIds.has(payload.taskId)) {
+      throw new Error(`Task ${payload.taskId} is already running.`);
     }
 
     const workspace = resolve(payload.workspace);
     const model = await resolveModelConnection(payload);
-    const taskId = randomUUID();
-    this.activeTaskId = taskId;
-    this.emit({
-      type: "system.status",
-      status: "busy",
-      detail: "Working on task",
-    });
+    const taskId = payload.taskId;
+    this.markTaskRunning(taskId);
 
     void this.core!
       .start({
@@ -115,20 +122,19 @@ export class ClineService {
           type: "sidecar.log",
           level: "info",
           message: `Task ${result.sessionId.slice(0, 8)} finished.`,
+          taskId,
         });
+        this.markTaskFinished(taskId, "idle");
       })
       .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
         this.emit({
           type: "sidecar.log",
           level: "error",
-          message: error instanceof Error ? error.message : String(error),
+          message,
+          taskId,
         });
-      })
-      .finally(() => {
-        if (this.activeTaskId === taskId) {
-          this.activeTaskId = undefined;
-        }
-        this.emit({ type: "system.status", status: "idle" });
+        this.markTaskFinished(taskId, "failed", message);
       });
 
     return { taskId };
@@ -136,16 +142,11 @@ export class ClineService {
 
   async sendToTask(taskId: string, prompt: string): Promise<void> {
     await this.initialize();
-    if (this.activeTaskId) {
-      throw new Error("A task is already running. Stop it before sending another prompt.");
+    if (this.activeTaskIds.has(taskId)) {
+      throw new Error(`Task ${taskId} is already running.`);
     }
 
-    this.activeTaskId = taskId;
-    this.emit({
-      type: "system.status",
-      status: "busy",
-      detail: "Working on task",
-    });
+    this.markTaskRunning(taskId);
 
     void this.core!
       .send({
@@ -158,28 +159,35 @@ export class ClineService {
           type: "sidecar.log",
           level: "info",
           message: `Task ${taskId.slice(0, 8)} follow-up finished.`,
+          taskId,
         });
+        this.markTaskFinished(taskId, "idle");
       })
       .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
         this.emit({
           type: "sidecar.log",
           level: "error",
-          message: error instanceof Error ? error.message : String(error),
+          message,
+          taskId,
         });
-      })
-      .finally(() => {
-        if (this.activeTaskId === taskId) {
-          this.activeTaskId = undefined;
-        }
-        this.emit({ type: "system.status", status: "idle" });
+        this.markTaskFinished(taskId, "failed", message);
       });
   }
 
   async abortTask(taskId?: string, reason?: string): Promise<void> {
     await this.initialize();
-    const targetTaskId = taskId ?? this.activeTaskId;
+    const targetTaskId =
+      taskId ??
+      (this.activeTaskIds.size === 1
+        ? this.activeTaskIds.values().next().value
+        : undefined);
     if (!targetTaskId) {
-      throw new Error("No active task to abort.");
+      throw new Error(
+        this.activeTaskIds.size > 1
+          ? "Specify which active task to abort."
+          : "No active task to abort.",
+      );
     }
 
     await this.core!.abort(targetTaskId, reason ?? "Cancelled by the user.");
@@ -193,9 +201,44 @@ export class ClineService {
 
   async dispose(): Promise<void> {
     this.approvals.rejectAll("Sidecar is shutting down.");
-    await this.core?.dispose("TestCline sidecar shutdown");
+    await this.initializePromise?.catch(() => undefined);
+    await this.core?.dispose("FunCode sidecar shutdown");
     this.core = undefined;
-    this.activeTaskId = undefined;
+    this.activeTaskIds.clear();
+  }
+
+  private markTaskRunning(taskId: string): void {
+    this.activeTaskIds.add(taskId);
+    this.emit({ type: "task.status", taskId, status: "running" });
+    this.emit({
+      type: "system.status",
+      status: "busy",
+      detail:
+        this.activeTaskIds.size === 1
+          ? "Working on 1 task"
+          : `Working on ${this.activeTaskIds.size} tasks`,
+    });
+  }
+
+  private markTaskFinished(
+    taskId: string,
+    status: "idle" | "failed",
+    detail?: string,
+  ): void {
+    this.activeTaskIds.delete(taskId);
+    this.emit({ type: "task.status", taskId, status, detail });
+    this.emit(
+      this.activeTaskIds.size === 0
+        ? { type: "system.status", status: "idle" }
+        : {
+            type: "system.status",
+            status: "busy",
+            detail:
+              this.activeTaskIds.size === 1
+                ? "Working on 1 task"
+                : `Working on ${this.activeTaskIds.size} tasks`,
+          },
+    );
   }
 }
 

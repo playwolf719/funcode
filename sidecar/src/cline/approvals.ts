@@ -48,7 +48,7 @@ export class ApprovalBridge {
     this.pending.delete(approvalId);
     approval.resolve({
       approved,
-      reason: approved ? "Approved in TestCline." : "Rejected in TestCline.",
+      reason: approved ? "Approved in FunCode." : "Rejected in FunCode.",
     });
     return true;
   }

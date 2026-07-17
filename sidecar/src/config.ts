@@ -10,7 +10,7 @@ interface ModelConfig {
   baseUrl?: string;
 }
 
-interface TestClineConfig {
+interface FunCodeConfig {
   model?: ModelConfig;
 }
 
@@ -61,7 +61,7 @@ export async function resolveModelConnection(
   };
 }
 
-async function loadConfig(): Promise<TestClineConfig | undefined> {
+async function loadConfig(): Promise<FunCodeConfig | undefined> {
   const explicitPath = clean(process.env.TESTCLINE_CONFIG);
   const configPath = explicitPath ? resolve(explicitPath) : await findDefaultConfig();
 
@@ -101,7 +101,7 @@ async function findDefaultConfig(): Promise<string | undefined> {
   return undefined;
 }
 
-function validateConfig(value: unknown, configPath: string): TestClineConfig {
+function validateConfig(value: unknown, configPath: string): FunCodeConfig {
   if (!isRecord(value)) {
     throw new Error(`Model config must be a JSON object: ${configPath}`);
   }

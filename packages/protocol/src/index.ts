@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 export type JsonValue =
   | null
@@ -11,6 +11,7 @@ export type JsonValue =
 export type ApprovalMode = "ask-first" | "auto" | "full-access";
 
 export interface StartTaskPayload {
+  taskId: string;
   prompt: string;
   workspace: string;
   approvalMode?: ApprovalMode;
@@ -67,6 +68,12 @@ export type SidecarEvent =
       detail?: string;
     }
   | {
+      type: "task.status";
+      taskId: string;
+      status: "running" | "idle" | "failed";
+      detail?: string;
+    }
+  | {
       type: "command.result";
       requestId: string;
       ok: boolean;
@@ -87,6 +94,7 @@ export type SidecarEvent =
       type: "sidecar.log";
       level: "info" | "warn" | "error";
       message: string;
+      taskId?: string;
     };
 
 export function isHostCommand(value: unknown): value is HostCommand {
@@ -125,6 +133,7 @@ export function isHostCommand(value: unknown): value is HostCommand {
 function isStartTaskPayload(value: unknown): value is StartTaskPayload {
   return (
     isRecord(value) &&
+    typeof value.taskId === "string" &&
     typeof value.prompt === "string" &&
     typeof value.workspace === "string" &&
     (value.approvalMode === undefined ||

@@ -277,7 +277,7 @@ function appendAgentText(
     article.innerHTML = `
       <div class="message__meta">
         <span class="trace-node trace-node--agent"></span>
-        <span>TestCline</span>
+        <span>FunCode</span>
         <time>${formatTime()}</time>
       </div>
       <div class="message__body"></div>

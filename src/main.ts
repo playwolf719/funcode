@@ -31,6 +31,7 @@ interface TaskRecord {
   renderKey: object;
   taskId?: string;
   title: string;
+  running: boolean;
   lastRunFailed: boolean;
   workspace?: string;
   configuration?: TaskConfiguration;
@@ -40,9 +41,6 @@ interface TaskRecord {
 }
 
 const client = new AgentClient();
-let activeTaskId: string | undefined;
-let activeTask: TaskRecord | undefined;
-let runInProgress = false;
 let defaultConfigAvailable = false;
 let defaultConfigLoadError: string | undefined;
 let nextTaskKey = 1;
@@ -113,13 +111,14 @@ chooseWorkspaceButton.addEventListener("click", () => {
 newTaskButton.addEventListener("click", startNewTask);
 
 stopButton.addEventListener("click", () => {
-  if (!activeTaskId) {
+  const taskId = currentTask.taskId;
+  if (!currentTask.running || !taskId) {
     return;
   }
 
-  const task = activeTask ?? currentTask;
+  const task = currentTask;
   void client
-    .abortTask(activeTaskId)
+    .abortTask(taskId)
     .then(() => {
       mutateTaskTranscript(task, (container) => {
         appendNotice(
@@ -158,10 +157,10 @@ async function initialize(): Promise<void> {
 }
 
 async function submitTaskPrompt(): Promise<void> {
-  if (runInProgress) {
+  if (currentTask.running) {
     appendNotice(
       transcript,
-      "Stop the current run before sending another message.",
+      "This task is already running. Stop it before sending another message.",
       "warn",
       currentTask.renderKey,
     );
@@ -172,7 +171,9 @@ async function submitTaskPrompt(): Promise<void> {
   const modelId = usesCustomBaseUrl ? optionalValue(modelInput.value) : undefined;
   const apiKey = usesCustomBaseUrl ? optionalValue(apiKeyInput.value) : undefined;
   const baseUrl = usesCustomBaseUrl ? optionalValue(baseUrlInput.value) : undefined;
+  const existingTaskId = currentTask.taskId;
   const payload: StartTaskPayload = {
+    taskId: existingTaskId ?? crypto.randomUUID(),
     prompt: promptInput.value.trim(),
     workspace: workspaceInput.value.trim(),
     approvalMode: approvalModeInput.value as ApprovalMode,
@@ -237,40 +238,39 @@ async function submitTaskPrompt(): Promise<void> {
 
   const submittedTask = currentTask;
   submittedTask.emptyState.hidden = true;
-  if (!submittedTask.taskId) {
+  if (!existingTaskId) {
     submittedTask.title = taskTitleFrom(payload.prompt);
     submittedTask.configuration = readTaskConfiguration();
-    renderTaskList();
+    submittedTask.taskId = payload.taskId;
   }
   submittedTask.lastRunFailed = false;
   appendUserMessage(transcript, payload.prompt, submittedTask.renderKey);
-  activeTask = submittedTask;
-  activeTaskId = submittedTask.taskId;
-  setRunning(true);
+  setTaskRunning(submittedTask, true);
 
   try {
-    if (submittedTask.taskId) {
-      await client.sendTask(submittedTask.taskId, payload.prompt);
+    if (existingTaskId) {
+      await client.sendTask(existingTaskId, payload.prompt);
     } else {
       const result = await client.startTask(payload);
-      if (!isRecord(result) || typeof result.taskId !== "string") {
+      if (
+        !isRecord(result) ||
+        typeof result.taskId !== "string" ||
+        result.taskId !== payload.taskId
+      ) {
         throw new Error("Sidecar returned an invalid task identifier.");
       }
-
-      submittedTask.taskId = result.taskId;
       submittedTask.workspace = payload.workspace;
-      activeTaskId = runInProgress ? submittedTask.taskId : undefined;
     }
 
-    promptInput.value = "";
-    if (!runInProgress) {
-      setRunning(false);
+    if (submittedTask === currentTask) {
+      promptInput.value = "";
     }
   } catch (error) {
     submittedTask.lastRunFailed = true;
-    activeTask = undefined;
-    activeTaskId = undefined;
-    setRunning(false);
+    if (!existingTaskId) {
+      submittedTask.taskId = undefined;
+    }
+    setTaskRunning(submittedTask, false);
     showError(error, submittedTask);
   }
 }
@@ -278,33 +278,38 @@ async function submitTaskPrompt(): Promise<void> {
 function handleSidecarEvent(event: SidecarEvent): void {
   switch (event.type) {
     case "system.ready":
-      setStatus("ready", `SDK ${event.sdkVersion}`);
+      setStatus("ready", "Ready");
       break;
     case "system.status":
       setStatus(event.status, event.detail ?? labelForStatus(event.status));
-      if (event.status === "busy") {
-        setRunning(true);
-      } else if (event.status === "idle" || event.status === "stopped") {
-        activeTask = undefined;
-        activeTaskId = undefined;
-        if (event.status === "stopped") {
-          for (const task of tasks) {
-            task.taskId = undefined;
-          }
+      if (event.status === "stopped") {
+        for (const task of tasks) {
+          task.taskId = undefined;
+          task.running = false;
         }
-        setRunning(false);
+        syncTaskControls();
+        renderTaskList();
       }
       break;
+    case "task.status": {
+      const task = tasks.find((candidate) => candidate.taskId === event.taskId);
+      if (!task) {
+        break;
+      }
+      task.running = event.status === "running";
+      if (event.status === "failed") {
+        task.lastRunFailed = true;
+      }
+      if (task === currentTask) {
+        syncTaskControls();
+      }
+      renderTaskList();
+      break;
+    }
     case "agent.event": {
       const task = taskForAgentEvent(event.taskId);
       if (!task) {
         break;
-      }
-      if (event.taskId && !task.taskId) {
-        task.taskId = event.taskId;
-      }
-      if (event.taskId && task === activeTask) {
-        activeTaskId = runInProgress ? event.taskId : undefined;
       }
       mutateTaskTranscript(task, (container) => {
         const result = appendAgentEvent(container, event.event, task.renderKey);
@@ -319,7 +324,7 @@ function handleSidecarEvent(event: SidecarEvent): void {
       break;
     }
     case "approval.requested": {
-      const task = taskForApproval(event.request) ?? activeTask ?? currentTask;
+      const task = taskForApproval(event.request) ?? currentTask;
       task.emptyState.hidden = true;
       mutateTaskTranscript(task, (container) => {
         renderApproval(container, event, (approved) => {
@@ -336,7 +341,10 @@ function handleSidecarEvent(event: SidecarEvent): void {
     }
     case "sidecar.log":
       if (event.level === "error") {
-        const task = activeTask ?? currentTask;
+        const task =
+          (event.taskId
+            ? tasks.find((candidate) => candidate.taskId === event.taskId)
+            : undefined) ?? currentTask;
         mutateTaskTranscript(task, (container) => {
           appendNotice(container, event.message, "error", task.renderKey);
         });
@@ -350,10 +358,17 @@ function handleSidecarEvent(event: SidecarEvent): void {
   }
 }
 
-function setRunning(running: boolean): void {
-  runInProgress = running;
-  runButton.disabled = running;
-  runButton.textContent = running
+function setTaskRunning(task: TaskRecord, running: boolean): void {
+  task.running = running;
+  if (task === currentTask) {
+    syncTaskControls();
+  }
+  renderTaskList();
+}
+
+function syncTaskControls(): void {
+  runButton.disabled = currentTask.running;
+  runButton.textContent = currentTask.running
     ? "Agent running"
     : currentTask.taskId
       ? "Send follow-up"
@@ -362,46 +377,41 @@ function setRunning(running: boolean): void {
   promptInput.placeholder = currentTask.taskId
     ? "Ask a follow-up…"
     : "Describe the outcome you want…";
-  stopButton.hidden = !running;
-  promptInput.disabled = running;
-  newTaskButton.disabled = running;
+  stopButton.hidden = !currentTask.running;
+  promptInput.disabled = currentTask.running;
+  newTaskButton.disabled = false;
   syncConfigurationLock();
-  renderTaskList();
 }
 
 function startNewTask(): void {
-  if (runInProgress) {
-    return;
-  }
-
   saveCurrentTask();
   const nextEmptyState = emptyStateTemplate.cloneNode(true) as HTMLElement;
   const task = createTask(nextEmptyState, readTaskConfiguration());
   tasks.unshift(task);
   currentTask = task;
-  activeTaskId = undefined;
   promptInput.value = "";
   transcript.replaceChildren(nextEmptyState);
   transcript.scrollTop = 0;
-  setRunning(false);
+  syncTaskControls();
+  renderTaskList();
   promptInput.focus();
 }
 
 function switchTask(task: TaskRecord): void {
-  if (runInProgress || task === currentTask) {
+  if (task === currentTask) {
     return;
   }
 
   saveCurrentTask();
   currentTask = task;
-  activeTaskId = undefined;
   promptInput.value = "";
   if (task.configuration) {
     applyTaskConfiguration(task.configuration);
   }
   transcript.replaceChildren(...task.nodes);
   transcript.scrollTop = task.scrollTop;
-  setRunning(false);
+  syncTaskControls();
+  renderTaskList();
   promptInput.focus();
 }
 
@@ -412,18 +422,9 @@ function saveCurrentTask(): void {
 }
 
 function taskForAgentEvent(taskId: string | undefined): TaskRecord | undefined {
-  if (taskId) {
-    const knownTask = tasks.find((task) => task.taskId === taskId);
-    if (knownTask) {
-      return knownTask;
-    }
-  }
-
-  if (activeTask && (!activeTask.taskId || activeTask.taskId === taskId)) {
-    return activeTask;
-  }
-
-  return undefined;
+  return taskId
+    ? tasks.find((task) => task.taskId === taskId)
+    : undefined;
 }
 
 function taskForApproval(request: JsonValue): TaskRecord | undefined {
@@ -569,7 +570,7 @@ function optionalValue(value: string | undefined): string | undefined {
 }
 
 function syncConfigurationLock(): void {
-  const locked = runInProgress || currentTask.taskId !== undefined;
+  const locked = currentTask.taskId !== undefined;
   const usesCustomBaseUrl = providerInput.value === "openai-compatible";
   workspaceInput.disabled = locked;
   chooseWorkspaceButton.disabled = locked;
@@ -610,6 +611,7 @@ function createTask(
     key: String(nextTaskKey++),
     renderKey: {},
     title: "Untitled task",
+    running: false,
     lastRunFailed: false,
     configuration,
     nodes: [taskEmptyState],
@@ -624,7 +626,6 @@ function renderTaskList(): void {
     button.className = "task-item";
     button.type = "button";
     button.dataset.active = String(task === currentTask);
-    button.disabled = runInProgress;
     if (task === currentTask) {
       button.setAttribute("aria-current", "true");
     }
@@ -633,7 +634,7 @@ function renderTaskList(): void {
     title.textContent = task.title;
     const state = document.createElement("span");
     state.textContent =
-      task === currentTask && runInProgress
+      task.running
         ? "Agent working"
         : task.lastRunFailed
           ? "Failed — check response"
