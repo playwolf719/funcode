@@ -10,7 +10,7 @@ import type {
 import type {
   ApprovalMode,
   SidecarEvent,
-  StartSessionPayload,
+  StartTaskPayload,
 } from "@testcline/protocol";
 import { ApprovalBridge } from "./approvals.js";
 import { resolveModelConnection } from "../config.js";
@@ -25,7 +25,7 @@ const SYSTEM_PROMPT = [
 
 export class ClineService {
   private core: ClineCore | undefined;
-  private activeSessionId: string | undefined;
+  private activeTaskId: string | undefined;
   private readonly approvals: ApprovalBridge;
 
   constructor(private readonly emit: (event: SidecarEvent) => void) {
@@ -52,7 +52,7 @@ export class ClineService {
     });
 
     this.core.subscribe((event: CoreSessionEvent) => {
-      const sessionId =
+      const taskId =
         "payload" in event &&
         typeof event.payload === "object" &&
         event.payload !== null &&
@@ -63,7 +63,7 @@ export class ClineService {
 
       this.emit({
         type: "agent.event",
-        sessionId,
+        taskId,
         event: toJsonValue(event),
       });
     });
@@ -71,21 +71,21 @@ export class ClineService {
     this.emit({ type: "system.status", status: "ready" });
   }
 
-  async start(payload: StartSessionPayload): Promise<{ sessionId: string }> {
+  async startTask(payload: StartTaskPayload): Promise<{ taskId: string }> {
     await this.initialize();
 
-    if (this.activeSessionId) {
-      throw new Error("A session is already running. Stop it before starting another one.");
+    if (this.activeTaskId) {
+      throw new Error("A task is already running. Stop it before starting another one.");
     }
 
     const workspace = resolve(payload.workspace);
     const model = await resolveModelConnection(payload);
-    const sessionId = randomUUID();
-    this.activeSessionId = sessionId;
+    const taskId = randomUUID();
+    this.activeTaskId = taskId;
     this.emit({
       type: "system.status",
       status: "busy",
-      detail: `Session ${sessionId}`,
+      detail: "Working on task",
     });
 
     void this.core!
@@ -93,7 +93,7 @@ export class ClineService {
         prompt: payload.prompt,
         interactive: true,
         config: {
-          sessionId,
+          sessionId: taskId,
           providerId: model.providerId,
           modelId: model.modelId,
           apiKey: model.apiKey,
@@ -114,7 +114,7 @@ export class ClineService {
         this.emit({
           type: "sidecar.log",
           level: "info",
-          message: `Session ${result.sessionId} finished.`,
+          message: `Task ${result.sessionId.slice(0, 8)} finished.`,
         });
       })
       .catch((error: unknown) => {
@@ -125,31 +125,31 @@ export class ClineService {
         });
       })
       .finally(() => {
-        if (this.activeSessionId === sessionId) {
-          this.activeSessionId = undefined;
+        if (this.activeTaskId === taskId) {
+          this.activeTaskId = undefined;
         }
         this.emit({ type: "system.status", status: "idle" });
       });
 
-    return { sessionId };
+    return { taskId };
   }
 
-  async send(sessionId: string, prompt: string): Promise<void> {
+  async sendToTask(taskId: string, prompt: string): Promise<void> {
     await this.initialize();
-    if (this.activeSessionId) {
-      throw new Error("A session is already running. Stop it before sending another prompt.");
+    if (this.activeTaskId) {
+      throw new Error("A task is already running. Stop it before sending another prompt.");
     }
 
-    this.activeSessionId = sessionId;
+    this.activeTaskId = taskId;
     this.emit({
       type: "system.status",
       status: "busy",
-      detail: `Session ${sessionId}`,
+      detail: "Working on task",
     });
 
     void this.core!
       .send({
-        sessionId,
+        sessionId: taskId,
         prompt,
         delivery: "steer",
       })
@@ -157,7 +157,7 @@ export class ClineService {
         this.emit({
           type: "sidecar.log",
           level: "info",
-          message: `Follow-up in session ${sessionId} finished.`,
+          message: `Task ${taskId.slice(0, 8)} follow-up finished.`,
         });
       })
       .catch((error: unknown) => {
@@ -168,21 +168,21 @@ export class ClineService {
         });
       })
       .finally(() => {
-        if (this.activeSessionId === sessionId) {
-          this.activeSessionId = undefined;
+        if (this.activeTaskId === taskId) {
+          this.activeTaskId = undefined;
         }
         this.emit({ type: "system.status", status: "idle" });
       });
   }
 
-  async abort(sessionId?: string, reason?: string): Promise<void> {
+  async abortTask(taskId?: string, reason?: string): Promise<void> {
     await this.initialize();
-    const targetSessionId = sessionId ?? this.activeSessionId;
-    if (!targetSessionId) {
-      throw new Error("No active session to abort.");
+    const targetTaskId = taskId ?? this.activeTaskId;
+    if (!targetTaskId) {
+      throw new Error("No active task to abort.");
     }
 
-    await this.core!.abort(targetSessionId, reason ?? "Cancelled by the user.");
+    await this.core!.abort(targetTaskId, reason ?? "Cancelled by the user.");
   }
 
   resolveApproval(approvalId: string, approved: boolean): void {
@@ -195,7 +195,7 @@ export class ClineService {
     this.approvals.rejectAll("Sidecar is shutting down.");
     await this.core?.dispose("TestCline sidecar shutdown");
     this.core = undefined;
-    this.activeSessionId = undefined;
+    this.activeTaskId = undefined;
   }
 }
 

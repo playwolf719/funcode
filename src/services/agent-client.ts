@@ -1,14 +1,25 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { PROTOCOL_VERSION } from "@testcline/protocol";
 import type {
   HostCommand,
   JsonValue,
   SidecarEvent,
-  StartSessionPayload,
+  StartTaskPayload,
 } from "@testcline/protocol";
 
-interface AppContext {
+export interface DefaultConfigSummary {
+  path: string;
+  providerId?: string;
+  modelId?: string;
+  baseUrl?: string;
+  credential: string;
+}
+
+export interface AppContext {
   currentDirectory: string;
+  defaultConfig?: DefaultConfigSummary;
+  defaultConfigError?: string;
 }
 
 interface PendingCommand {
@@ -39,10 +50,21 @@ export class AgentClient {
     }
 
     await invoke("sidecar_start");
-    await this.sendCommand({
+    const handshake = await this.sendCommand({
       id: crypto.randomUUID(),
       type: "system.ping",
     });
+    const actualVersion =
+      isRecord(handshake) && typeof handshake.protocolVersion === "number"
+        ? handshake.protocolVersion
+        : undefined;
+    if (actualVersion !== PROTOCOL_VERSION) {
+      throw new Error(
+        `Agent protocol mismatch (app ${PROTOCOL_VERSION}, sidecar ${
+          actualVersion ?? "unknown"
+        }). Rebuild the sidecar and restart TestCline.`,
+      );
+    }
   }
 
   async disconnect(): Promise<void> {
@@ -51,31 +73,31 @@ export class AgentClient {
     await invoke("sidecar_stop").catch(() => undefined);
   }
 
-  startSession(payload: StartSessionPayload): Promise<JsonValue | undefined> {
+  startTask(payload: StartTaskPayload): Promise<JsonValue | undefined> {
     return this.sendCommand({
       id: crypto.randomUUID(),
-      type: "session.start",
+      type: "task.start",
       payload,
     });
   }
 
-  sendSession(sessionId: string, prompt: string): Promise<JsonValue | undefined> {
+  sendTask(taskId: string, prompt: string): Promise<JsonValue | undefined> {
     return this.sendCommand({
       id: crypto.randomUUID(),
-      type: "session.send",
+      type: "task.send",
       payload: {
-        sessionId,
+        taskId,
         prompt,
       },
     });
   }
 
-  abortSession(sessionId: string): Promise<JsonValue | undefined> {
+  abortTask(taskId: string): Promise<JsonValue | undefined> {
     return this.sendCommand({
       id: crypto.randomUUID(),
-      type: "session.abort",
+      type: "task.abort",
       payload: {
-        sessionId,
+        taskId,
         reason: "Cancelled in TestCline.",
       },
     });
@@ -134,4 +156,8 @@ export class AgentClient {
       listener(event);
     }
   }
+}
+
+function isRecord(value: JsonValue | undefined): value is Record<string, JsonValue> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

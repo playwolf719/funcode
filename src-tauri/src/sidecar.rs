@@ -28,6 +28,18 @@ impl Default for SidecarState {
 #[serde(rename_all = "camelCase")]
 pub struct AppContext {
     current_directory: String,
+    default_config: Option<DefaultConfigSummary>,
+    default_config_error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DefaultConfigSummary {
+    path: String,
+    provider_id: Option<String>,
+    model_id: Option<String>,
+    base_url: Option<String>,
+    credential: String,
 }
 
 #[tauri::command]
@@ -35,9 +47,15 @@ pub fn app_context() -> AppContext {
     let current_directory = project_directory()
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let (default_config, default_config_error) = match read_default_config_summary() {
+        Ok(summary) => (summary, None),
+        Err(error) => (None, Some(error)),
+    };
 
     AppContext {
         current_directory,
+        default_config,
+        default_config_error,
     }
 }
 
@@ -179,4 +197,64 @@ fn default_config_path() -> Option<PathBuf> {
 
     let config_path = project_directory()?.join("testcline.config.json");
     config_path.is_file().then_some(config_path)
+}
+
+fn read_default_config_summary() -> Result<Option<DefaultConfigSummary>, String> {
+    let Some(path) = default_config_path() else {
+        return Ok(None);
+    };
+
+    let source = std::fs::read_to_string(&path)
+        .map_err(|error| format!("Unable to read {}: {error}", path.to_string_lossy()))?;
+    let value: Value = serde_json::from_str(&source)
+        .map_err(|error| format!("Unable to parse {}: {error}", path.to_string_lossy()))?;
+    let model = value
+        .as_object()
+        .and_then(|config| config.get("model"))
+        .and_then(Value::as_object)
+        .ok_or_else(|| {
+            format!(
+                "Missing model configuration in {}",
+                path.to_string_lossy()
+            )
+        })?;
+
+    let provider_id = optional_config_string(model, "providerId", &path)?;
+    let model_id = optional_config_string(model, "modelId", &path)?;
+    let base_url = optional_config_string(model, "baseUrl", &path)?;
+    let api_key = optional_config_string(model, "apiKey", &path)?;
+    let api_key_env = optional_config_string(model, "apiKeyEnv", &path)?;
+    let credential = if api_key.is_some() {
+        "API key configured".to_string()
+    } else if let Some(environment) = api_key_env {
+        format!("Environment variable: {environment}")
+    } else {
+        "Not configured".to_string()
+    };
+
+    Ok(Some(DefaultConfigSummary {
+        path: path.to_string_lossy().into_owned(),
+        provider_id,
+        model_id,
+        base_url,
+        credential,
+    }))
+}
+
+fn optional_config_string(
+    model: &serde_json::Map<String, Value>,
+    key: &str,
+    path: &std::path::Path,
+) -> Result<Option<String>, String> {
+    match model.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => {
+            let value = value.trim();
+            Ok((!value.is_empty()).then(|| value.to_string()))
+        }
+        Some(_) => Err(format!(
+            "\"model.{key}\" must be a string: {}",
+            path.to_string_lossy()
+        )),
+    }
 }

@@ -21,32 +21,17 @@
           </div>
         </div>
 
-        <nav class="nav" aria-label="Primary navigation">
-          <button class="nav__item nav__item--active" type="button">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M5 5h14v11H9l-4 3V5Z"></path>
-            </svg>
-            Tasks
-            <span class="nav__key">⌘1</span>
-          </button>
-          <button class="nav__item" type="button" disabled>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 6h16M4 12h16M4 18h10"></path>
-            </svg>
-            Sessions
-            <span class="nav__soon">Soon</span>
-          </button>
-        </nav>
-
-        <section class="sidebar__section" aria-labelledby="recent-heading">
-          <div class="section-label" id="recent-heading">Current session</div>
-          <div class="session-stub">
-            <span class="session-stub__index">01</span>
-            <div>
-              <strong id="session-label">NO SESSION</strong>
-              <span>Local runtime</span>
-            </div>
+        <section class="sidebar__section" aria-labelledby="tasks-heading">
+          <div class="sidebar__section-header">
+            <div class="section-label" id="tasks-heading">Tasks</div>
+            <button class="new-task-button" id="new-task-button" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 5v14M5 12h14"></path>
+              </svg>
+              New task
+            </button>
           </div>
+          <div class="task-list" id="task-list" aria-label="Task history"></div>
         </section>
 
         <div class="sidebar__footer">
@@ -87,7 +72,7 @@
         </section>
 
         <form class="composer" id="task-form">
-          <label for="prompt">Task</label>
+          <label id="composer-label" for="prompt">New task</label>
           <textarea
             id="prompt"
             rows="3"
@@ -118,50 +103,92 @@
           <div class="section-label">Workspace</div>
           <label class="field" for="workspace">
             <span>Directory</span>
-            <input id="workspace" type="text" placeholder="/path/to/project" />
+            <span class="directory-control">
+              <input id="workspace" type="text" placeholder="/path/to/project" />
+              <button
+                class="directory-control__button"
+                id="choose-workspace"
+                type="button"
+                aria-label="Choose workspace directory"
+                title="Choose workspace directory"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3.5 7.5h6l2-2h9v13h-17v-11Z"></path>
+                  <path d="M3.5 9.5h17"></path>
+                </svg>
+              </button>
+            </span>
           </label>
-          <p class="field-note">File and command tools are scoped to this path.</p>
+          <p class="field-note">
+            The workspace is fixed after a task starts. Create a new task to switch.
+          </p>
         </section>
 
         <section class="form-section">
           <div class="section-label">Model connection</div>
-          <p class="field-note">
-            Leave fields blank to use <code>testcline.config.json</code>.
-          </p>
           <label class="field" for="provider">
             <span>Provider</span>
             <select id="provider">
-              <option value="">Default config</option>
-              <option value="anthropic">Anthropic</option>
-              <option value="openai">OpenAI</option>
+              <option id="default-config-option" value="">Default config</option>
               <option value="openai-compatible">OpenAI compatible</option>
-              <option value="google">Google</option>
             </select>
           </label>
-          <label class="field" for="model">
-            <span>Model</span>
-            <input id="model" type="text" placeholder="Use default config" />
-          </label>
-          <label class="field" id="base-url-field" for="base-url" hidden>
-            <span>Base URL</span>
-            <input
-              id="base-url"
-              type="url"
-              inputmode="url"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="https://api.example.com/v1"
-            />
-          </label>
-          <label class="field" for="api-key">
-            <span>API key</span>
-            <input
-              id="api-key"
-              type="password"
-              autocomplete="off"
-              placeholder="Use default config"
-            />
-          </label>
+          <p class="field-note model-connection-note" id="model-connection-note">
+            Reading <code>testcline.config.json</code>…
+          </p>
+
+          <div class="config-summary" id="default-config-summary" hidden>
+            <div class="config-summary__header">
+              <span>Read-only file configuration</span>
+              <strong>Loaded</strong>
+            </div>
+            <dl>
+              <div>
+                <dt>Provider</dt>
+                <dd id="default-config-provider">—</dd>
+              </div>
+              <div>
+                <dt>Model</dt>
+                <dd id="default-config-model">—</dd>
+              </div>
+              <div>
+                <dt>Base URL</dt>
+                <dd id="default-config-base-url">—</dd>
+              </div>
+              <div>
+                <dt>Credential</dt>
+                <dd id="default-config-credential">—</dd>
+              </div>
+            </dl>
+            <p id="default-config-path"></p>
+          </div>
+
+          <div id="openai-compatible-fields" hidden>
+            <label class="field" for="model">
+              <span>Model</span>
+              <input id="model" type="text" placeholder="gpt-4.1" />
+            </label>
+            <label class="field" for="base-url">
+              <span>Base URL</span>
+              <input
+                id="base-url"
+                type="url"
+                inputmode="url"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="https://api.example.com/v1"
+              />
+            </label>
+            <label class="field" for="api-key">
+              <span>API key</span>
+              <input
+                id="api-key"
+                type="password"
+                autocomplete="off"
+                placeholder="sk-…"
+              />
+            </label>
+          </div>
         </section>
 
         <section class="form-section">

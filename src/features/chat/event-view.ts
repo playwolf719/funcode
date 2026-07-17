@@ -1,12 +1,34 @@
 import type { JsonValue } from "@testcline/protocol";
 
-let streamingMessage: HTMLElement | undefined;
-let activityItem: HTMLElement | undefined;
-let activeToolName: string | undefined;
+interface ChatRenderState {
+  streamingMessage?: HTMLElement;
+  latestAgentMessage?: HTMLElement;
+  activityItem?: HTMLElement;
+  activeToolName?: string;
+  currentIterationText: string;
+  hasAgentText: boolean;
+  lastErrorMessage?: string;
+}
 
-export function appendUserMessage(container: HTMLElement, message: string): void {
-  clearActivity();
-  streamingMessage = undefined;
+const renderStates = new WeakMap<object, ChatRenderState>();
+
+export interface AgentEventRenderResult {
+  failed: boolean;
+  error?: string;
+}
+
+export function appendUserMessage(
+  container: HTMLElement,
+  message: string,
+  renderKey: object = container,
+): void {
+  const state = renderStateFor(renderKey);
+  clearActivity(state);
+  state.streamingMessage = undefined;
+  state.latestAgentMessage = undefined;
+  state.currentIterationText = "";
+  state.hasAgentText = false;
+  state.lastErrorMessage = undefined;
   const article = document.createElement("article");
   article.className = "message message--user";
   article.innerHTML = `
@@ -21,7 +43,12 @@ export function appendUserMessage(container: HTMLElement, message: string): void
   container.append(article);
 }
 
-export function appendAgentEvent(container: HTMLElement, value: JsonValue): void {
+export function appendAgentEvent(
+  container: HTMLElement,
+  value: JsonValue,
+  renderKey: object = container,
+): AgentEventRenderResult | undefined {
+  const state = renderStateFor(renderKey);
   const event = asRecord(value);
   if (!event) {
     return;
@@ -36,21 +63,31 @@ export function appendAgentEvent(container: HTMLElement, value: JsonValue): void
     // and once as a JSON-serialized `chunk` on the `agent` stream. Render the
     // structured event below so raw JSON is not mixed into the assistant text.
     if (stream !== "agent" && chunk) {
-      appendAgentText(container, chunk);
+      appendAgentText(container, chunk, state);
     }
     return;
   }
 
   if (event.type === "ended") {
-    streamingMessage = undefined;
-    clearActivity();
+    const payload = asRecord(event.payload);
+    const reason = typeof payload?.reason === "string" ? payload.reason : "";
+    if (reason === "error" || reason === "failed") {
+      return appendAgentError(
+        container,
+        state.lastErrorMessage ?? "The agent run failed without an error message.",
+        state,
+      );
+    }
+    finalizeAgentResponse(container, state);
+    state.streamingMessage = undefined;
+    clearActivity(state);
     return;
   }
 
   if (event.type === "status") {
     const payload = asRecord(event.payload);
     if (typeof payload?.status === "string") {
-      updateStatusActivity(container, payload.status);
+      updateStatusActivity(container, payload.status, state);
     }
     return;
   }
@@ -60,7 +97,7 @@ export function appendAgentEvent(container: HTMLElement, value: JsonValue): void
     const toolName = typeof payload?.toolName === "string" ? payload.toolName : "tool";
     const hookName =
       typeof payload?.hookEventName === "string" ? payload.hookEventName : "activity";
-    updateHookActivity(container, hookName, toolName);
+    updateHookActivity(container, hookName, toolName, state);
     return;
   }
 
@@ -74,36 +111,38 @@ export function appendAgentEvent(container: HTMLElement, value: JsonValue): void
     if (agentEvent.type === "content_start") {
       if (agentEvent.contentType === "text") {
         if (typeof agentEvent.text === "string" && agentEvent.text) {
-          if (!streamingMessage) {
-            updateActivity(container, "Writing response");
+          if (!state.streamingMessage) {
+            updateActivity(container, "Writing response", undefined, state);
           }
-          appendAgentText(container, agentEvent.text);
+          state.currentIterationText += agentEvent.text;
+          state.hasAgentText = true;
+          appendAgentText(container, agentEvent.text, state);
         }
         return;
       }
 
       if (agentEvent.contentType === "reasoning") {
-        updateActivity(container, "Thinking", "Choosing the next action");
+        updateActivity(container, "Thinking", "Choosing the next action", state);
         return;
       }
 
       if (agentEvent.contentType === "tool") {
         const toolName =
           typeof agentEvent.toolName === "string" ? agentEvent.toolName : "tool";
-        activeToolName = toolName;
+        state.activeToolName = toolName;
         const activity = describeTool(toolName, agentEvent.input);
-        updateActivity(container, activity.title, activity.detail);
+        updateActivity(container, activity.title, activity.detail, state);
       }
       return;
     }
 
     if (agentEvent.type === "content_update" && agentEvent.contentType === "tool") {
       const toolName =
-        typeof agentEvent.toolName === "string" ? agentEvent.toolName : activeToolName;
-      if (toolName && toolName !== activeToolName) {
-        activeToolName = toolName;
+        typeof agentEvent.toolName === "string" ? agentEvent.toolName : state.activeToolName;
+      if (toolName && toolName !== state.activeToolName) {
+        state.activeToolName = toolName;
         const activity = describeTool(toolName);
-        updateActivity(container, activity.title, activity.detail);
+        updateActivity(container, activity.title, activity.detail, state);
       }
       return;
     }
@@ -111,21 +150,33 @@ export function appendAgentEvent(container: HTMLElement, value: JsonValue): void
     if (agentEvent.type === "content_end") {
       if (agentEvent.contentType === "tool") {
         const toolName =
-          typeof agentEvent.toolName === "string" ? agentEvent.toolName : activeToolName;
-        activeToolName = undefined;
+          typeof agentEvent.toolName === "string" ? agentEvent.toolName : state.activeToolName;
+        state.activeToolName = undefined;
         if (typeof agentEvent.error === "string" && agentEvent.error) {
-          updateActivity(container, "Operation failed", humanizeToolName(toolName ?? "tool"));
+          updateActivity(
+            container,
+            "Operation failed",
+            humanizeToolName(toolName ?? "tool"),
+            state,
+          );
         } else {
-          updateActivity(container, "Reviewing results", humanizeToolName(toolName ?? "tool"));
+          updateActivity(
+            container,
+            "Reviewing results",
+            humanizeToolName(toolName ?? "tool"),
+            state,
+          );
         }
       }
-      // `content_end.text` contains the complete response, which has already
-      // been assembled from the streamed `content_start.text` deltas.
+      if (agentEvent.contentType === "text" && typeof agentEvent.text === "string") {
+        appendCompletedText(container, agentEvent.text, state);
+      }
       return;
     }
 
     if (agentEvent.type === "iteration_start") {
-      updateActivity(container, "Thinking", "Planning the next step");
+      state.currentIterationText = "";
+      updateActivity(container, "Thinking", "Planning the next step", state);
       return;
     }
 
@@ -134,6 +185,8 @@ export function appendAgentEvent(container: HTMLElement, value: JsonValue): void
       updateActivity(
         container,
         hadToolCalls ? "Reviewing results" : "Preparing response",
+        undefined,
+        state,
       );
       return;
     }
@@ -146,19 +199,44 @@ export function appendAgentEvent(container: HTMLElement, value: JsonValue): void
     if (agentEvent.type === "notice") {
       const message =
         typeof agentEvent.message === "string" ? agentEvent.message : "Updating context";
-      updateActivity(container, message);
+      if (agentEvent.reason === "api_error") {
+        return appendAgentError(container, message, state);
+      }
+      updateActivity(container, message, undefined, state);
       return;
     }
 
     if (agentEvent.type === "done") {
-      streamingMessage = undefined;
-      clearActivity();
+      if (
+        !state.hasAgentText &&
+        typeof agentEvent.text === "string" &&
+        agentEvent.text.trim()
+      ) {
+        state.hasAgentText = true;
+        appendAgentText(container, agentEvent.text, state);
+      }
+      if (agentEvent.reason === "error") {
+        return appendAgentError(
+          container,
+          typeof agentEvent.text === "string" && agentEvent.text.trim()
+            ? agentEvent.text
+            : state.lastErrorMessage ?? "The model request failed.",
+          state,
+        );
+      }
+      finalizeAgentResponse(container, state);
+      state.streamingMessage = undefined;
+      clearActivity(state);
       return;
     }
 
     if (agentEvent.type === "error") {
-      streamingMessage = undefined;
-      clearActivity();
+      state.streamingMessage = undefined;
+      return appendAgentError(
+        container,
+        errorMessage(agentEvent.error) ?? "The model request failed.",
+        state,
+      );
     }
   }
 }
@@ -167,19 +245,33 @@ export function appendNotice(
   container: HTMLElement,
   message: string,
   tone: "success" | "warn" | "error",
+  renderKey: object = container,
+): void {
+  appendNoticeWithState(container, message, tone, renderStateFor(renderKey));
+}
+
+function appendNoticeWithState(
+  container: HTMLElement,
+  message: string,
+  tone: "success" | "warn" | "error",
+  state: ChatRenderState,
 ): void {
   if (tone === "error") {
-    clearActivity();
+    clearActivity(state);
   }
-  streamingMessage = undefined;
+  state.streamingMessage = undefined;
   const notice = document.createElement("div");
   notice.className = `notice notice--${tone}`;
   notice.textContent = message;
   container.append(notice);
 }
 
-function appendAgentText(container: HTMLElement, text: string): void {
-  if (!streamingMessage) {
+function appendAgentText(
+  container: HTMLElement,
+  text: string,
+  state: ChatRenderState,
+): void {
+  if (!state.streamingMessage) {
     const article = document.createElement("article");
     article.className = "message message--agent";
     article.innerHTML = `
@@ -190,67 +282,156 @@ function appendAgentText(container: HTMLElement, text: string): void {
       </div>
       <div class="message__body"></div>
     `;
-    streamingMessage = requireElement<HTMLElement>(article, ".message__body");
+    state.streamingMessage = requireElement<HTMLElement>(article, ".message__body");
+    state.latestAgentMessage = article;
     container.append(article);
   }
 
-  streamingMessage.textContent += text;
+  state.streamingMessage.textContent += text;
 }
 
-function updateStatusActivity(container: HTMLElement, status: string): void {
+function appendCompletedText(
+  container: HTMLElement,
+  text: string,
+  state: ChatRenderState,
+): void {
+  if (!text || text === state.currentIterationText) {
+    return;
+  }
+
+  if (state.currentIterationText && text.startsWith(state.currentIterationText)) {
+    const remainder = text.slice(state.currentIterationText.length);
+    state.currentIterationText = text;
+    if (remainder) {
+      state.hasAgentText = true;
+      appendAgentText(container, remainder, state);
+    }
+    return;
+  }
+
+  if (!state.currentIterationText) {
+    state.currentIterationText = text;
+    state.hasAgentText = true;
+    appendAgentText(container, text, state);
+  }
+}
+
+function appendAgentError(
+  container: HTMLElement,
+  message: string,
+  state: ChatRenderState,
+): AgentEventRenderResult {
+  const normalized = message.trim() || "The agent run failed.";
+  if (state.lastErrorMessage !== normalized) {
+    appendNoticeWithState(container, normalized, "error", state);
+    state.lastErrorMessage = normalized;
+  } else {
+    clearActivity(state);
+  }
+  state.streamingMessage = undefined;
+  return { failed: true, error: normalized };
+}
+
+function errorMessage(value: JsonValue | undefined): string | undefined {
+  if (typeof value === "string") {
+    return value;
+  }
+  const error = asRecord(value);
+  return typeof error?.message === "string" ? error.message : undefined;
+}
+
+function finalizeAgentResponse(
+  container: HTMLElement,
+  state: ChatRenderState,
+): void {
+  if (
+    !state.latestAgentMessage ||
+    state.latestAgentMessage.parentElement !== container ||
+    state.latestAgentMessage.querySelector(".message__end")
+  ) {
+    return;
+  }
+
+  const endMarker = document.createElement("div");
+  endMarker.className = "message__end";
+  endMarker.setAttribute("role", "status");
+  endMarker.setAttribute("aria-label", "Response complete");
+  endMarker.innerHTML = `
+    <span class="message__end-line" aria-hidden="true"></span>
+    <span class="message__end-mark" aria-hidden="true"></span>
+    <span>Response complete</span>
+  `;
+  state.latestAgentMessage.append(endMarker);
+}
+
+function updateStatusActivity(
+  container: HTMLElement,
+  status: string,
+  state: ChatRenderState,
+): void {
   switch (status.toLowerCase()) {
     case "running":
     case "busy":
-      updateActivity(container, "Thinking", "Understanding the task");
+      updateActivity(container, "Thinking", "Understanding the task", state);
       break;
     case "pending":
-      updateActivity(container, "Waiting to continue");
+      updateActivity(container, "Waiting to continue", undefined, state);
       break;
     case "idle":
     case "completed":
     case "cancelled":
     case "failed":
     case "stopped":
-      clearActivity();
+      clearActivity(state);
       break;
   }
 }
 
-function updateHookActivity(container: HTMLElement, hookName: string, toolName: string): void {
+function updateHookActivity(
+  container: HTMLElement,
+  hookName: string,
+  toolName: string,
+  state: ChatRenderState,
+): void {
   switch (hookName) {
     case "tool_call": {
-      if (activeToolName === toolName && activityItem) {
+      if (state.activeToolName === toolName && state.activityItem) {
         return;
       }
-      activeToolName = toolName;
+      state.activeToolName = toolName;
       const activity = describeTool(toolName);
-      updateActivity(container, activity.title, activity.detail);
+      updateActivity(container, activity.title, activity.detail, state);
       break;
     }
     case "tool_result":
-      activeToolName = undefined;
-      updateActivity(container, "Reviewing results", humanizeToolName(toolName));
+      state.activeToolName = undefined;
+      updateActivity(container, "Reviewing results", humanizeToolName(toolName), state);
       break;
     case "agent_end":
-      updateActivity(container, "Finishing up");
+      updateActivity(container, "Finishing up", undefined, state);
       break;
     case "agent_error":
     case "session_shutdown":
-      activeToolName = undefined;
-      clearActivity();
+      state.activeToolName = undefined;
+      clearActivity(state);
       break;
   }
 }
 
-function updateActivity(container: HTMLElement, title: string, detail?: string): void {
-  streamingMessage = undefined;
-  if (!activityItem?.isConnected || activityItem.parentElement !== container) {
-    activityItem = document.createElement("div");
-    activityItem.className = "agent-activity";
-    activityItem.setAttribute("role", "status");
-    activityItem.setAttribute("aria-live", "polite");
-    activityItem.setAttribute("aria-atomic", "true");
-    activityItem.innerHTML = `
+function updateActivity(
+  container: HTMLElement,
+  title: string,
+  detail: string | undefined,
+  state: ChatRenderState,
+): void {
+  state.streamingMessage = undefined;
+  if (!state.activityItem || state.activityItem.parentElement !== container) {
+    state.activityItem = document.createElement("div");
+    state.activityItem.className = "agent-activity";
+    state.activityItem.setAttribute("role", "status");
+    state.activityItem.setAttribute("aria-live", "polite");
+    state.activityItem.setAttribute("aria-atomic", "true");
+    state.activityItem.innerHTML = `
       <span class="trace-node trace-node--activity"></span>
       <span class="agent-activity__pulse" aria-hidden="true">
         <i></i><i></i><i></i>
@@ -261,26 +442,29 @@ function updateActivity(container: HTMLElement, title: string, detail?: string):
         <span class="agent-activity__detail"></span>
       </span>
     `;
-    container.append(activityItem);
+    container.append(state.activityItem);
   }
 
-  requireElement<HTMLElement>(activityItem, ".agent-activity__title").textContent = title;
+  requireElement<HTMLElement>(
+    state.activityItem,
+    ".agent-activity__title",
+  ).textContent = title;
   const detailElement = requireElement<HTMLElement>(
-    activityItem,
+    state.activityItem,
     ".agent-activity__detail",
   );
   detailElement.textContent = detail ?? "";
   detailElement.hidden = !detail;
 
-  if (container.lastElementChild !== activityItem) {
-    container.append(activityItem);
+  if (container.lastElementChild !== state.activityItem) {
+    container.append(state.activityItem);
   }
 }
 
-function clearActivity(): void {
-  activityItem?.remove();
-  activityItem = undefined;
-  activeToolName = undefined;
+function clearActivity(state: ChatRenderState): void {
+  state.activityItem?.remove();
+  state.activityItem = undefined;
+  state.activeToolName = undefined;
 }
 
 function describeTool(toolName: string, input?: JsonValue): {
@@ -479,6 +663,18 @@ function asRecord(value: JsonValue | undefined): Record<string, JsonValue> | und
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? value
     : undefined;
+}
+
+function renderStateFor(key: object): ChatRenderState {
+  let state = renderStates.get(key);
+  if (!state) {
+    state = {
+      currentIterationText: "",
+      hasAgentText: false,
+    };
+    renderStates.set(key, state);
+  }
+  return state;
 }
 
 function formatTime(): string {

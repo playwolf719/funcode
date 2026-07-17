@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export type JsonValue =
   | null
@@ -10,7 +10,7 @@ export type JsonValue =
 
 export type ApprovalMode = "ask-first" | "auto" | "full-access";
 
-export interface StartSessionPayload {
+export interface StartTaskPayload {
   prompt: string;
   workspace: string;
   approvalMode?: ApprovalMode;
@@ -27,22 +27,22 @@ export type HostCommand =
     }
   | {
       id: string;
-      type: "session.start";
-      payload: StartSessionPayload;
+      type: "task.start";
+      payload: StartTaskPayload;
     }
   | {
       id: string;
-      type: "session.send";
+      type: "task.send";
       payload: {
-        sessionId: string;
+        taskId: string;
         prompt: string;
       };
     }
   | {
       id: string;
-      type: "session.abort";
+      type: "task.abort";
       payload: {
-        sessionId?: string;
+        taskId?: string;
         reason?: string;
       };
     }
@@ -75,7 +75,7 @@ export type SidecarEvent =
     }
   | {
       type: "agent.event";
-      sessionId?: string;
+      taskId?: string;
       event: JsonValue;
     }
   | {
@@ -97,18 +97,18 @@ export function isHostCommand(value: unknown): value is HostCommand {
   switch (value.type) {
     case "system.ping":
       return true;
-    case "session.start":
-      return isStartSessionPayload(value.payload);
-    case "session.send":
+    case "task.start":
+      return isStartTaskPayload(value.payload);
+    case "task.send":
       return (
         isRecord(value.payload) &&
-        typeof value.payload.sessionId === "string" &&
+        typeof value.payload.taskId === "string" &&
         typeof value.payload.prompt === "string"
       );
-    case "session.abort":
+    case "task.abort":
       return (
         isRecord(value.payload) &&
-        (value.payload.sessionId === undefined || typeof value.payload.sessionId === "string") &&
+        (value.payload.taskId === undefined || typeof value.payload.taskId === "string") &&
         (value.payload.reason === undefined || typeof value.payload.reason === "string")
       );
     case "approval.resolve":
@@ -122,7 +122,7 @@ export function isHostCommand(value: unknown): value is HostCommand {
   }
 }
 
-function isStartSessionPayload(value: unknown): value is StartSessionPayload {
+function isStartTaskPayload(value: unknown): value is StartTaskPayload {
   return (
     isRecord(value) &&
     typeof value.prompt === "string" &&

@@ -105,13 +105,13 @@ async function dispatch(command: HostCommand): Promise<JsonValue | undefined> {
         protocolVersion: PROTOCOL_VERSION,
         sdkVersion: SDK_VERSION,
       };
-    case "session.start":
-      return toJsonValue(await service.start(command.payload));
-    case "session.send":
-      await service.send(command.payload.sessionId, command.payload.prompt);
+    case "task.start":
+      return toJsonValue(await service.startTask(command.payload));
+    case "task.send":
+      await service.sendToTask(command.payload.taskId, command.payload.prompt);
       return undefined;
-    case "session.abort":
-      await service.abort(command.payload.sessionId, command.payload.reason);
+    case "task.abort":
+      await service.abortTask(command.payload.taskId, command.payload.reason);
       return undefined;
     case "approval.resolve":
       service.resolveApproval(command.payload.approvalId, command.payload.approved);

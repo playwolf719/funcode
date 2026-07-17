@@ -15,10 +15,11 @@ Tauri WebView
                   └─ @cline/sdk / ClineCore
 ```
 
-The current implementation uses `ClineCore` in local mode. Each session uses
-one of three approval modes: Ask first prompts before every tool call, Auto
-approves the built-in workspace tools while prompting for unknown or external
-tools, and Full access runs all tools without approval prompts.
+The current implementation uses `ClineCore` in local mode. Each task is an
+independent chat with its own workspace and approval mode. Ask first prompts
+before every tool call, Auto approves the built-in workspace tools while
+prompting for unknown or external tools, and Full access runs all tools without
+approval prompts.
 
 ## Project structure
 
@@ -29,7 +30,7 @@ tools, and Full access runs all tools without approval prompts.
 ├── sidecar/
 │   ├── scripts/                  Bundle and platform binary build scripts
 │   └── src/
-│       ├── cline/                ClineCore sessions and approval bridge
+│       ├── cline/                ClineCore task runtime and approval bridge
 │       ├── ipc/                  JSONL output and serialization
 │       └── main.ts               Sidecar process entry
 ├── src/
@@ -100,9 +101,10 @@ Configure the model once in the ignored project-root file
 ```
 
 Set `apiKey` directly for local development, or leave it blank and name an
-environment variable in `apiKeyEnv`. For an OpenAI-compatible endpoint, set
-`providerId` to `openai-compatible` and fill `baseUrl`. Non-empty values entered
-in the UI override the file for that task.
+environment variable in `apiKeyEnv`. When this file is readable, the app shows
+its model settings as a read-only summary; the API key itself stays outside the
+WebView. If no readable file is found, the app switches to OpenAI-compatible
+mode and asks for the model, Base URL, and API key.
 
 The real config is ignored by Git; `testcline.config.example.json` is the safe
 template. To keep the config elsewhere, start Tauri with
@@ -113,9 +115,9 @@ template. To keep the config elsewhere, start Tauri with
 Host commands include:
 
 - `system.ping`
-- `session.start`
-- `session.send`
-- `session.abort`
+- `task.start`
+- `task.send`
+- `task.abort`
 - `approval.resolve`
 
 Sidecar events include:
@@ -135,8 +137,8 @@ stderr and are bridged to the desktop as structured log events.
 - Rust owns sidecar start, write, stop, and event forwarding.
 - API keys from the default config are read only by the Node sidecar and are not
   sent to the WebView. The local config is excluded from Git.
-- Every session is scoped to the configured absolute workspace path.
-- Approval behavior is selected per session with Ask first, Auto, or Full access.
+- Every task is scoped to the configured absolute workspace path.
+- Approval behavior is selected per task with Ask first, Auto, or Full access.
 
 For production, add OS-backed secret storage, native workspace selection,
 workspace path canonicalization, signed release binaries, and per-platform CI.

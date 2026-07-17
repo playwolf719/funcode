@@ -18,6 +18,7 @@
   "dependencies": {
     "@testcline/protocol": "*",
     "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-dialog": "^2",
     "@tauri-apps/plugin-opener": "^2"
   },
   "devDependencies": {

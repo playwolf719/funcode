@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import type { StartSessionPayload } from "@testcline/protocol";
+import type { StartTaskPayload } from "@testcline/protocol";
 
 interface ModelConfig {
   providerId?: string;
@@ -22,7 +22,7 @@ export interface ResolvedModelConnection {
 }
 
 export async function resolveModelConnection(
-  overrides: StartSessionPayload,
+  overrides: StartTaskPayload,
 ): Promise<ResolvedModelConnection> {
   const config = await loadConfig();
   const model = config?.model ?? {};
