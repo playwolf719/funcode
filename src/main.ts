@@ -29,13 +29,13 @@ interface TaskConfiguration {
 interface TaskRecord {
   key: string;
   renderKey: object;
+  content: HTMLElement;
   taskId?: string;
   title: string;
   running: boolean;
   lastRunFailed: boolean;
   workspace?: string;
   configuration?: TaskConfiguration;
-  nodes: Node[];
   emptyState: HTMLElement;
   scrollTop: number;
 }
@@ -88,6 +88,8 @@ const activityLabel = requireElement<HTMLElement>("#activity-label");
 
 let currentTask = createTask(emptyState);
 const tasks: TaskRecord[] = [currentTask];
+let pendingTranscriptScroll: number | undefined;
+transcript.replaceChildren(currentTask.content);
 renderTaskList();
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -159,7 +161,7 @@ async function initialize(): Promise<void> {
 async function submitTaskPrompt(): Promise<void> {
   if (currentTask.running) {
     appendNotice(
-      transcript,
+      currentTask.content,
       "This task is already running. Stop it before sending another message.",
       "warn",
       currentTask.renderKey,
@@ -185,7 +187,7 @@ async function submitTaskPrompt(): Promise<void> {
 
   if (!payload.prompt || !payload.workspace) {
     appendNotice(
-      transcript,
+      currentTask.content,
       "Add a task and workspace before starting.",
       "warn",
       currentTask.renderKey,
@@ -195,7 +197,7 @@ async function submitTaskPrompt(): Promise<void> {
 
   if (usesCustomBaseUrl && (!modelId || !baseUrl || !apiKey)) {
     appendNotice(
-      transcript,
+      currentTask.content,
       "Add a model, Base URL, and API key for OpenAI compatible.",
       "warn",
       currentTask.renderKey,
@@ -228,7 +230,7 @@ async function submitTaskPrompt(): Promise<void> {
     payload.workspace !== currentTask.workspace
   ) {
     appendNotice(
-      transcript,
+      currentTask.content,
       "This task belongs to another workspace. Create a new task to switch.",
       "warn",
       currentTask.renderKey,
@@ -244,7 +246,11 @@ async function submitTaskPrompt(): Promise<void> {
     submittedTask.taskId = payload.taskId;
   }
   submittedTask.lastRunFailed = false;
-  appendUserMessage(transcript, payload.prompt, submittedTask.renderKey);
+  appendUserMessage(
+    submittedTask.content,
+    payload.prompt,
+    submittedTask.renderKey,
+  );
   setTaskRunning(submittedTask, true);
 
   try {
@@ -311,20 +317,24 @@ function handleSidecarEvent(event: SidecarEvent): void {
       if (!task) {
         break;
       }
+      const shouldAutoScroll =
+        task === currentTask && isTranscriptNearBottom();
       mutateTaskTranscript(task, (container) => {
         const result = appendAgentEvent(container, event.event, task.renderKey);
         if (result?.failed) {
           task.lastRunFailed = true;
+          renderTaskList();
         }
       });
-      if (task === currentTask) {
-        transcript.scrollTop = transcript.scrollHeight;
+      if (shouldAutoScroll) {
+        scheduleTranscriptScrollToEnd(task);
       }
-      renderTaskList();
       break;
     }
     case "approval.requested": {
       const task = taskForApproval(event.request) ?? currentTask;
+      const shouldAutoScroll =
+        task === currentTask && isTranscriptNearBottom();
       task.emptyState.hidden = true;
       mutateTaskTranscript(task, (container) => {
         renderApproval(container, event, (approved) => {
@@ -333,8 +343,8 @@ function handleSidecarEvent(event: SidecarEvent): void {
             .catch((error: unknown) => showError(error, task));
         });
       });
-      if (task === currentTask) {
-        transcript.scrollTop = transcript.scrollHeight;
+      if (shouldAutoScroll) {
+        scheduleTranscriptScrollToEnd(task);
       }
       renderTaskList();
       break;
@@ -384,13 +394,15 @@ function syncTaskControls(): void {
 }
 
 function startNewTask(): void {
+  cancelPendingTranscriptScroll();
   saveCurrentTask();
   const nextEmptyState = emptyStateTemplate.cloneNode(true) as HTMLElement;
   const task = createTask(nextEmptyState, readTaskConfiguration());
   tasks.unshift(task);
+  currentTask.content.hidden = true;
   currentTask = task;
   promptInput.value = "";
-  transcript.replaceChildren(nextEmptyState);
+  transcript.append(task.content);
   transcript.scrollTop = 0;
   syncTaskControls();
   renderTaskList();
@@ -402,13 +414,15 @@ function switchTask(task: TaskRecord): void {
     return;
   }
 
+  cancelPendingTranscriptScroll();
   saveCurrentTask();
+  currentTask.content.hidden = true;
   currentTask = task;
+  task.content.hidden = false;
   promptInput.value = "";
   if (task.configuration) {
     applyTaskConfiguration(task.configuration);
   }
-  transcript.replaceChildren(...task.nodes);
   transcript.scrollTop = task.scrollTop;
   syncTaskControls();
   renderTaskList();
@@ -416,7 +430,6 @@ function switchTask(task: TaskRecord): void {
 }
 
 function saveCurrentTask(): void {
-  currentTask.nodes = Array.from(transcript.childNodes);
   currentTask.scrollTop = transcript.scrollTop;
   currentTask.configuration = readTaskConfiguration();
 }
@@ -438,17 +451,40 @@ function mutateTaskTranscript(
   task: TaskRecord,
   mutate: (container: HTMLElement) => void,
 ): void {
+  mutate(task.content);
   if (task === currentTask) {
-    mutate(transcript);
-    task.nodes = Array.from(transcript.childNodes);
     task.scrollTop = transcript.scrollTop;
+  }
+}
+
+function isTranscriptNearBottom(): boolean {
+  return (
+    transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop <
+    80
+  );
+}
+
+function scheduleTranscriptScrollToEnd(task: TaskRecord): void {
+  if (pendingTranscriptScroll !== undefined) {
     return;
   }
 
-  const buffer = document.createElement("div");
-  buffer.append(...task.nodes);
-  mutate(buffer);
-  task.nodes = Array.from(buffer.childNodes);
+  pendingTranscriptScroll = window.requestAnimationFrame(() => {
+    pendingTranscriptScroll = undefined;
+    if (task !== currentTask) {
+      return;
+    }
+    transcript.scrollTop = transcript.scrollHeight;
+    task.scrollTop = transcript.scrollTop;
+  });
+}
+
+function cancelPendingTranscriptScroll(): void {
+  if (pendingTranscriptScroll === undefined) {
+    return;
+  }
+  window.cancelAnimationFrame(pendingTranscriptScroll);
+  pendingTranscriptScroll = undefined;
 }
 
 async function chooseWorkspace(): Promise<void> {
@@ -607,14 +643,18 @@ function createTask(
   taskEmptyState: HTMLElement,
   configuration?: TaskConfiguration,
 ): TaskRecord {
+  const content = document.createElement("div");
+  content.className = "task-transcript";
+  content.append(taskEmptyState);
+
   return {
     key: String(nextTaskKey++),
     renderKey: {},
+    content,
     title: "Untitled task",
     running: false,
     lastRunFailed: false,
     configuration,
-    nodes: [taskEmptyState],
     emptyState: taskEmptyState,
     scrollTop: 0,
   };

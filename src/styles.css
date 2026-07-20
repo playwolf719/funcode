@@ -343,10 +343,18 @@ button:disabled {
   min-height: 0;
   overflow-y: auto;
   padding: 34px 42px 48px 54px;
-  scroll-behavior: smooth;
+  scroll-behavior: auto;
   scrollbar-color: var(--line-strong) transparent;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
+}
+
+.task-transcript {
+  display: contents;
+}
+
+.task-transcript[hidden] {
+  display: none;
 }
 
 .transcript::-webkit-scrollbar {
