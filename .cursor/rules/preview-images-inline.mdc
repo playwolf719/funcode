@@ -1,0 +1,22 @@
+---
+description: Always display preview/generated images inline in the chat reply
+alwaysApply: true
+---
+
+# Show Preview Images Inline
+
+When the user asks to see, show, or preview images (e.g. UI mockups, design
+options, generated diagrams), embed them directly in the chat reply using
+Markdown so they render inline.
+
+- Use `![alt](absolute_local_path)` with the image's absolute file path.
+- Do NOT just list file paths and ask the user to open them manually.
+- Do NOT tell the user the image is "already displayed" without embedding it.
+- Applies to images created by the image generation tool and any other image
+  the user asks to preview.
+
+Example:
+
+```markdown
+![Design option 1](/absolute/path/to/option-1.png)
+```

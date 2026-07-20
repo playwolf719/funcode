@@ -5,6 +5,7 @@ import type {
   JsonValue,
   SidecarEvent,
   StartTaskPayload,
+  StoredTask,
 } from "@testcline/protocol";
 import {
   AgentClient,
@@ -31,11 +32,15 @@ interface TaskRecord {
   renderKey: object;
   content: HTMLElement;
   taskId?: string;
+  configurationId?: string;
+  configurationSaved: boolean;
+  configurationSaving: boolean;
+  configurationSaveError?: string;
   title: string;
   running: boolean;
   lastRunFailed: boolean;
   workspace?: string;
-  configuration?: TaskConfiguration;
+  configuration: TaskConfiguration;
   emptyState: HTMLElement;
   scrollTop: number;
 }
@@ -45,6 +50,8 @@ let defaultConfigAvailable = false;
 let defaultConfigLoadError: string | undefined;
 let nextTaskKey = 1;
 
+const appShell = requireElement<HTMLElement>(".app-shell");
+const workspaceElement = requireElement<HTMLElement>(".workspace");
 const transcript = requireElement<HTMLElement>("#transcript");
 const emptyState = requireElement<HTMLElement>("#empty-state");
 const emptyStateTemplate = emptyState.cloneNode(true) as HTMLElement;
@@ -53,7 +60,20 @@ const composerLabel = requireElement<HTMLLabelElement>("#composer-label");
 const promptInput = requireElement<HTMLTextAreaElement>("#prompt");
 const newTaskButton = requireElement<HTMLButtonElement>("#new-task-button");
 const taskList = requireElement<HTMLElement>("#task-list");
+const taskListEmpty = requireElement<HTMLElement>("#task-list-empty");
+const taskSearchButton =
+  requireElement<HTMLButtonElement>("#task-search-button");
+const taskSearch = requireElement<HTMLElement>("#task-search");
+const taskSearchInput =
+  requireElement<HTMLInputElement>("#task-search-input");
+const exampleButtons = Array.from(
+  document.querySelectorAll<HTMLButtonElement>("[data-example]"),
+);
+const activeTaskTitle =
+  requireElement<HTMLElement>("#active-task-title");
 const workspaceInput = requireElement<HTMLInputElement>("#workspace");
+const workspaceShortcutLabel =
+  requireElement<HTMLElement>("#workspace-shortcut-label");
 const chooseWorkspaceButton =
   requireElement<HTMLButtonElement>("#choose-workspace");
 const providerInput = requireElement<HTMLSelectElement>("#provider");
@@ -81,14 +101,43 @@ const apiKeyInput = requireElement<HTMLInputElement>("#api-key");
 const approvalModeInput = requireElement<HTMLSelectElement>("#approval-mode");
 const approvalModeNote = requireElement<HTMLElement>("#approval-mode-note");
 const runButton = requireElement<HTMLButtonElement>("#run-button");
+const runButtonLabel =
+  requireElement<HTMLElement>("#run-button-label");
 const stopButton = requireElement<HTMLButtonElement>("#stop-button");
 const statusDot = requireElement<HTMLElement>("#status-dot");
 const statusLabel = requireElement<HTMLElement>("#status-label");
 const activityLabel = requireElement<HTMLElement>("#activity-label");
+const inspectorPanel = requireElement<HTMLElement>(".inspector");
+const inspectorToggle =
+  requireElement<HTMLButtonElement>("#inspector-toggle");
+const inspectorReopen =
+  requireElement<HTMLButtonElement>("#inspector-reopen");
+const newTaskConfirmation =
+  requireElement<HTMLElement>("#new-task-confirmation");
+const newTaskConfirmationError =
+  requireElement<HTMLElement>("#new-task-confirmation-error");
+const confirmNewTaskButton =
+  requireElement<HTMLButtonElement>("#confirm-new-task");
+const cancelNewTaskButton =
+  requireElement<HTMLButtonElement>("#cancel-new-task");
+const taskConfigSave = requireElement<HTMLElement>("#task-config-save");
+const saveTaskConfigButton =
+  requireElement<HTMLButtonElement>("#save-task-config");
+const saveTaskConfigIcon =
+  requireElement<HTMLElement>("#save-task-config-icon");
+const saveTaskConfigLabel =
+  requireElement<HTMLElement>("#save-task-config-label");
+const taskConfigStatus =
+  requireElement<HTMLElement>("#task-config-status");
+const taskConfigStatusIcon =
+  requireElement<HTMLElement>("#task-config-status-icon");
 
-let currentTask = createTask(emptyState);
+let currentTask = createTask(emptyState, readTaskConfiguration());
 const tasks: TaskRecord[] = [currentTask];
 let pendingTranscriptScroll: number | undefined;
+let newTaskConfirmationPending = false;
+let configurationBeforeNewTask: TaskConfiguration | undefined;
+let inspectorWasCollapsedBeforeNewTask = true;
 transcript.replaceChildren(currentTask.content);
 renderTaskList();
 
@@ -105,12 +154,51 @@ form.addEventListener("submit", (event) => {
   void submitTaskPrompt();
 });
 
-providerInput.addEventListener("change", syncProviderFields);
-approvalModeInput.addEventListener("change", syncApprovalModeNote);
+workspaceInput.addEventListener("input", handleConfigurationChange);
+providerInput.addEventListener("change", () => {
+  syncProviderFields();
+  handleConfigurationChange();
+});
+modelInput.addEventListener("input", handleConfigurationChange);
+baseUrlInput.addEventListener("input", handleConfigurationChange);
+apiKeyInput.addEventListener("input", handleConfigurationChange);
+approvalModeInput.addEventListener("change", () => {
+  syncApprovalModeNote();
+  handleConfigurationChange();
+});
 chooseWorkspaceButton.addEventListener("click", () => {
   void chooseWorkspace();
 });
-newTaskButton.addEventListener("click", startNewTask);
+newTaskButton.addEventListener("click", beginNewTaskConfirmation);
+confirmNewTaskButton.addEventListener("click", confirmNewTask);
+cancelNewTaskButton.addEventListener("click", cancelNewTask);
+saveTaskConfigButton.addEventListener("click", () => {
+  void saveTaskConfiguration();
+});
+taskSearchButton.addEventListener("click", () => {
+  const willOpen = taskSearch.hidden;
+  taskSearch.hidden = !willOpen;
+  taskSearchButton.setAttribute("aria-expanded", String(willOpen));
+  if (willOpen) {
+    taskSearchInput.focus();
+  } else {
+    taskSearchInput.value = "";
+    renderTaskList();
+  }
+});
+taskSearchInput.addEventListener("input", renderTaskList);
+exampleButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    promptInput.value = button.dataset.example ?? "";
+    promptInput.focus();
+  });
+});
+inspectorToggle.addEventListener("click", () => {
+  setInspectorCollapsed(true);
+});
+inspectorReopen.addEventListener("click", () => {
+  setInspectorCollapsed(false);
+});
 
 stopButton.addEventListener("click", () => {
   const taskId = currentTask.taskId;
@@ -149,16 +237,48 @@ async function initialize(): Promise<void> {
   try {
     const context = await client.getAppContext();
     workspaceInput.value = context.currentDirectory;
+    workspaceShortcutLabel.textContent = compactWorkspacePath(
+      context.currentDirectory,
+    );
     configureDefaultConfig(context.defaultConfig, context.defaultConfigError);
+    handleConfigurationChange();
     await client.connect();
+    await restoreStoredTasks(await client.listTasks());
   } catch (error) {
+    if (!("__TAURI_INTERNALS__" in window)) {
+      const previewWorkspace = "~/Projects/my-app";
+      workspaceInput.value = previewWorkspace;
+      workspaceShortcutLabel.textContent = previewWorkspace;
+      configureDefaultConfig(
+        {
+          path: "testcline.config.json",
+          providerId: "openai",
+          modelId: "GPT-4.1",
+          credential: "Configured by desktop host",
+        },
+        undefined,
+      );
+      handleConfigurationChange();
+      setStatus("ready", "Ready");
+      return;
+    }
     configureDefaultConfig(undefined, "Default config could not be loaded.");
+    handleConfigurationChange();
     showError(error);
     setStatus("stopped", "Agent unavailable");
   }
 }
 
 async function submitTaskPrompt(): Promise<void> {
+  if (newTaskConfirmationPending) {
+    setNewTaskConfirmationError(
+      "Confirm or cancel the new task configuration before chatting.",
+    );
+    setInspectorCollapsed(false);
+    confirmNewTaskButton.focus();
+    return;
+  }
+
   if (currentTask.running) {
     appendNotice(
       currentTask.content,
@@ -169,13 +289,28 @@ async function submitTaskPrompt(): Promise<void> {
     return;
   }
 
+  if (!currentTask.configurationSaved) {
+    appendNotice(
+      currentTask.content,
+      "Save the task configuration before starting.",
+      "warn",
+      currentTask.renderKey,
+    );
+    setInspectorCollapsed(false);
+    saveTaskConfigButton.focus();
+    return;
+  }
+
   const usesCustomBaseUrl = providerInput.value === "openai-compatible";
   const modelId = usesCustomBaseUrl ? optionalValue(modelInput.value) : undefined;
   const apiKey = usesCustomBaseUrl ? optionalValue(apiKeyInput.value) : undefined;
   const baseUrl = usesCustomBaseUrl ? optionalValue(baseUrlInput.value) : undefined;
   const existingTaskId = currentTask.taskId;
   const payload: StartTaskPayload = {
-    taskId: existingTaskId ?? crypto.randomUUID(),
+    taskId:
+      existingTaskId ??
+      currentTask.configurationId ??
+      crypto.randomUUID(),
     prompt: promptInput.value.trim(),
     workspace: workspaceInput.value.trim(),
     approvalMode: approvalModeInput.value as ApprovalMode,
@@ -188,7 +323,7 @@ async function submitTaskPrompt(): Promise<void> {
   if (!payload.prompt || !payload.workspace) {
     appendNotice(
       currentTask.content,
-      "Add a task and workspace before starting.",
+      "Add a task description.",
       "warn",
       currentTask.renderKey,
     );
@@ -244,6 +379,7 @@ async function submitTaskPrompt(): Promise<void> {
     submittedTask.title = taskTitleFrom(payload.prompt);
     submittedTask.configuration = readTaskConfiguration();
     submittedTask.taskId = payload.taskId;
+    submittedTask.configurationId = payload.taskId;
   }
   submittedTask.lastRunFailed = false;
   appendUserMessage(
@@ -255,7 +391,16 @@ async function submitTaskPrompt(): Promise<void> {
 
   try {
     if (existingTaskId) {
-      await client.sendTask(existingTaskId, payload.prompt);
+      await client.sendTask({
+        taskId: existingTaskId,
+        prompt: payload.prompt,
+        workspace: payload.workspace,
+        approvalMode: payload.approvalMode,
+        providerId: payload.providerId,
+        modelId: payload.modelId,
+        apiKey: payload.apiKey,
+        baseUrl: payload.baseUrl,
+      });
     } else {
       const result = await client.startTask(payload);
       if (
@@ -290,7 +435,6 @@ function handleSidecarEvent(event: SidecarEvent): void {
       setStatus(event.status, event.detail ?? labelForStatus(event.status));
       if (event.status === "stopped") {
         for (const task of tasks) {
-          task.taskId = undefined;
           task.running = false;
         }
         syncTaskControls();
@@ -377,8 +521,12 @@ function setTaskRunning(task: TaskRecord, running: boolean): void {
 }
 
 function syncTaskControls(): void {
-  runButton.disabled = currentTask.running;
-  runButton.textContent = currentTask.running
+  const hasTask =
+    currentTask.taskId !== undefined ||
+    currentTask.configurationId !== undefined ||
+    currentTask.emptyState.hidden;
+  runButton.disabled = currentTask.running || newTaskConfirmationPending;
+  runButtonLabel.textContent = currentTask.running
     ? "Agent running"
     : currentTask.taskId
       ? "Send follow-up"
@@ -386,31 +534,282 @@ function syncTaskControls(): void {
   composerLabel.textContent = currentTask.taskId ? "Follow up" : "New task";
   promptInput.placeholder = currentTask.taskId
     ? "Ask a follow-up…"
-    : "Describe the outcome you want…";
+    : "What would you like the agent to do?";
   stopButton.hidden = !currentTask.running;
-  promptInput.disabled = currentTask.running;
-  newTaskButton.disabled = false;
+  promptInput.disabled = currentTask.running || newTaskConfirmationPending;
+  newTaskButton.disabled = newTaskConfirmationPending;
+  workspaceElement.dataset.hasTask = String(hasTask);
+  workspaceElement.dataset.awaitingTaskConfirmation = String(
+    newTaskConfirmationPending,
+  );
+  appShell.dataset.awaitingTaskConfirmation = String(
+    newTaskConfirmationPending,
+  );
+  activeTaskTitle.textContent = hasTask ? currentTask.title : "New task";
   syncConfigurationLock();
+  syncConfigurationSaveState();
 }
 
-function startNewTask(): void {
-  cancelPendingTranscriptScroll();
+function beginNewTaskConfirmation(): void {
+  if (newTaskConfirmationPending) {
+    setInspectorCollapsed(false);
+    confirmNewTaskButton.focus();
+    return;
+  }
+
   saveCurrentTask();
+  configurationBeforeNewTask = readTaskConfiguration();
+  inspectorWasCollapsedBeforeNewTask =
+    appShell.dataset.inspectorCollapsed === "true";
+  newTaskConfirmationPending = true;
+  setNewTaskConfirmationError();
+  newTaskConfirmation.hidden = false;
+  taskConfigSave.hidden = true;
+  syncTaskControls();
+  setInspectorCollapsed(false);
+  workspaceInput.focus();
+}
+
+function confirmNewTask(): void {
+  if (!newTaskConfirmationPending || !validateNewTaskConfiguration()) {
+    return;
+  }
+
+  const configuration = readTaskConfiguration();
+  finishNewTaskConfirmation();
+
+  if (
+    !currentTask.taskId &&
+    !currentTask.configurationId &&
+    !currentTask.emptyState.hidden
+  ) {
+    currentTask.configuration = configuration;
+    currentTask.configurationSaved = false;
+    currentTask.configurationSaveError = undefined;
+    syncWorkspaceShortcut(configuration.workspace);
+    promptInput.value = "";
+    syncTaskControls();
+    renderTaskList();
+    restoreInspectorAfterNewTaskConfirmation();
+    promptInput.focus();
+    return;
+  }
+
+  cancelPendingTranscriptScroll();
   const nextEmptyState = emptyStateTemplate.cloneNode(true) as HTMLElement;
-  const task = createTask(nextEmptyState, readTaskConfiguration());
+  const task = createTask(nextEmptyState, configuration);
   tasks.unshift(task);
   currentTask.content.hidden = true;
   currentTask = task;
+  applyTaskConfiguration(task.configuration);
   promptInput.value = "";
   transcript.append(task.content);
   transcript.scrollTop = 0;
   syncTaskControls();
   renderTaskList();
+  restoreInspectorAfterNewTaskConfirmation();
   promptInput.focus();
+}
+
+function cancelNewTask(): void {
+  if (!newTaskConfirmationPending) {
+    return;
+  }
+
+  const previousConfiguration = configurationBeforeNewTask;
+  finishNewTaskConfirmation();
+  if (previousConfiguration) {
+    applyTaskConfiguration(previousConfiguration);
+  }
+  syncTaskControls();
+  restoreInspectorAfterNewTaskConfirmation();
+  promptInput.focus();
+}
+
+function finishNewTaskConfirmation(): void {
+  newTaskConfirmationPending = false;
+  configurationBeforeNewTask = undefined;
+  newTaskConfirmation.hidden = true;
+  taskConfigSave.hidden = false;
+  setNewTaskConfirmationError();
+}
+
+function restoreInspectorAfterNewTaskConfirmation(): void {
+  setInspectorCollapsed(inspectorWasCollapsedBeforeNewTask);
+}
+
+function validateNewTaskConfiguration(): boolean {
+  const error = taskConfigurationValidationError();
+  if (error) {
+    setNewTaskConfirmationError(error.message);
+    error.input.focus();
+    return false;
+  }
+
+  setNewTaskConfirmationError();
+  return true;
+}
+
+function taskConfigurationValidationError():
+  | { message: string; input: HTMLInputElement | HTMLSelectElement }
+  | undefined {
+  const workspace = workspaceInput.value.trim();
+  if (!workspace) {
+    return {
+      message: "Choose a workspace for the task.",
+      input: workspaceInput,
+    };
+  }
+
+  if (providerInput.value === "openai-compatible") {
+    const requiredFields: Array<{
+      input: HTMLInputElement;
+      label: string;
+    }> = [
+      { input: modelInput, label: "model" },
+      { input: baseUrlInput, label: "Base URL" },
+      { input: apiKeyInput, label: "API key" },
+    ];
+    const missingField = requiredFields.find(({ input }) => !input.value.trim());
+    if (missingField) {
+      return {
+        message: `Add a ${missingField.label} for OpenAI compatible.`,
+        input: missingField.input,
+      };
+    }
+
+    if (!isHttpUrl(baseUrlInput.value.trim())) {
+      return {
+        message: "Base URL must be a valid HTTP or HTTPS URL.",
+        input: baseUrlInput,
+      };
+    }
+  }
+
+  return undefined;
+}
+
+function setNewTaskConfirmationError(message?: string): void {
+  newTaskConfirmationError.textContent = message ?? "";
+  newTaskConfirmationError.hidden = !message;
+}
+
+async function saveTaskConfiguration(): Promise<void> {
+  if (currentTask.configurationSaving || currentTask.running) {
+    return;
+  }
+
+  const validationError = taskConfigurationValidationError();
+  if (validationError) {
+    currentTask.configurationSaved = false;
+    currentTask.configurationSaveError = validationError.message;
+    syncConfigurationSaveState();
+    validationError.input.focus();
+    return;
+  }
+
+  const task = currentTask;
+  const configuration = readTaskConfiguration();
+  const configurationId =
+    task.taskId ?? task.configurationId ?? crypto.randomUUID();
+  task.configuration = configuration;
+  task.configurationSaving = true;
+  task.configurationSaveError = undefined;
+  syncConfigurationSaveState();
+  syncConfigurationLock();
+
+  try {
+    if ("__TAURI_INTERNALS__" in window) {
+      await client.saveTaskConfiguration({
+        taskId: configurationId,
+        workspace: configuration.workspace.trim(),
+        approvalMode: configuration.approvalMode,
+        providerId:
+          configuration.provider === "openai-compatible"
+            ? "openai-compatible"
+            : undefined,
+        modelId:
+          configuration.provider === "openai-compatible"
+            ? optionalValue(configuration.model)
+            : undefined,
+        baseUrl:
+          configuration.provider === "openai-compatible"
+            ? optionalValue(configuration.baseUrl)
+            : undefined,
+      });
+    }
+    task.configurationId = configurationId;
+    task.configurationSaved = true;
+    task.configurationSaveError = undefined;
+  } catch (error) {
+    task.configurationSaved = false;
+    task.configurationSaveError =
+      error instanceof Error ? error.message : String(error);
+  } finally {
+    task.configurationSaving = false;
+    if (task === currentTask) {
+      syncConfigurationSaveState();
+      syncConfigurationLock();
+    }
+    renderTaskList();
+  }
+}
+
+function syncConfigurationSaveState(): void {
+  const task = currentTask;
+  const needsRuntimeCredential =
+    task.configurationSaved &&
+    task.configuration.provider === "openai-compatible" &&
+    !apiKeyInput.value.trim();
+  const state = task.configurationSaveError
+    ? "error"
+    : task.configurationSaved
+      ? "saved"
+      : "dirty";
+  taskConfigSave.dataset.state = state;
+  taskConfigSave.toggleAttribute("aria-busy", task.configurationSaving);
+  saveTaskConfigButton.disabled =
+    task.configurationSaving ||
+    task.running ||
+    (task.configurationSaved && !task.configurationSaveError);
+
+  saveTaskConfigIcon.className = task.configurationSaving
+    ? "ph ph-spinner-gap"
+    : task.configurationSaved
+      ? "ph ph-check-circle"
+      : task.configurationSaveError
+        ? "ph ph-warning-circle"
+        : "ph ph-floppy-disk";
+  saveTaskConfigLabel.textContent = task.configurationSaving
+    ? "Saving…"
+    : task.configurationSaved
+      ? "Saved"
+      : "Save configuration";
+  taskConfigStatus.textContent = task.configurationSaveError
+    ? task.configurationSaveError
+    : task.configurationSaved
+      ? needsRuntimeCredential
+        ? "Configuration saved. Enter the API key before running."
+        : "Configuration saved for this task."
+      : "Unsaved changes";
+  taskConfigStatusIcon.className = task.configurationSaveError
+    ? "ph ph-warning-circle"
+    : task.configurationSaved
+      ? "ph ph-check-circle"
+      : "ph ph-warning-circle";
 }
 
 function switchTask(task: TaskRecord): void {
   if (task === currentTask) {
+    return;
+  }
+
+  if (newTaskConfirmationPending) {
+    setNewTaskConfirmationError(
+      "Confirm or cancel the new task configuration before switching tasks.",
+    );
+    setInspectorCollapsed(false);
+    confirmNewTaskButton.focus();
     return;
   }
 
@@ -420,9 +819,7 @@ function switchTask(task: TaskRecord): void {
   currentTask = task;
   task.content.hidden = false;
   promptInput.value = "";
-  if (task.configuration) {
-    applyTaskConfiguration(task.configuration);
-  }
+  applyTaskConfiguration(task.configuration);
   transcript.scrollTop = task.scrollTop;
   syncTaskControls();
   renderTaskList();
@@ -432,6 +829,18 @@ function switchTask(task: TaskRecord): void {
 function saveCurrentTask(): void {
   currentTask.scrollTop = transcript.scrollTop;
   currentTask.configuration = readTaskConfiguration();
+}
+
+function handleConfigurationChange(): void {
+  if (newTaskConfirmationPending) {
+    return;
+  }
+
+  currentTask.configuration = readTaskConfiguration();
+  currentTask.configurationSaved = false;
+  currentTask.configurationSaveError = undefined;
+  syncWorkspaceShortcut(currentTask.configuration.workspace);
+  syncConfigurationSaveState();
 }
 
 function taskForAgentEvent(taskId: string | undefined): TaskRecord | undefined {
@@ -498,7 +907,7 @@ async function chooseWorkspace(): Promise<void> {
 
     if (typeof selected === "string") {
       workspaceInput.value = selected;
-      workspaceInput.dispatchEvent(new Event("change"));
+      handleConfigurationChange();
     }
   } catch (error) {
     showError(error);
@@ -519,6 +928,22 @@ function setStatus(status: string, label: string): void {
   statusDot.dataset.status = status;
   statusLabel.textContent = label;
   activityLabel.textContent = label;
+}
+
+function setInspectorCollapsed(collapsed: boolean): void {
+  if (collapsed) {
+    appShell.dataset.inspectorCollapsed = "true";
+  } else {
+    delete appShell.dataset.inspectorCollapsed;
+  }
+  inspectorPanel.toggleAttribute("inert", collapsed);
+  inspectorPanel.setAttribute("aria-hidden", String(collapsed));
+  inspectorReopen.hidden = !collapsed;
+  if (collapsed) {
+    inspectorReopen.focus();
+  } else {
+    inspectorToggle.focus();
+  }
 }
 
 function showError(error: unknown, task: TaskRecord = currentTask): void {
@@ -548,7 +973,7 @@ function syncProviderFields(): void {
   }
 
   const usesCustomBaseUrl = providerInput.value === "openai-compatible";
-  defaultConfigSummary.hidden = usesCustomBaseUrl || !defaultConfigAvailable;
+  defaultConfigSummary.hidden = true;
   openAiCompatibleFields.hidden = !usesCustomBaseUrl;
   modelInput.required = usesCustomBaseUrl;
   modelInput.disabled = !usesCustomBaseUrl;
@@ -558,13 +983,13 @@ function syncProviderFields(): void {
   apiKeyInput.disabled = !usesCustomBaseUrl;
 
   if (usesCustomBaseUrl) {
+    modelConnectionNote.hidden = false;
     modelConnectionNote.textContent = defaultConfigAvailable
       ? "Enter an OpenAI-compatible endpoint. The default file remains unchanged."
       : defaultConfigLoadError ??
         "No readable default config was found. Enter the connection details below.";
   } else {
-    modelConnectionNote.textContent =
-      "Loaded from testcline.config.json. These values are read-only.";
+    modelConnectionNote.hidden = true;
   }
 
   syncConfigurationLock();
@@ -579,6 +1004,8 @@ function configureDefaultConfig(
   defaultConfigOption.disabled = !defaultConfigAvailable;
 
   if (config) {
+    defaultConfigOption.textContent =
+      config.modelId ?? config.providerId ?? "FunCode default";
     defaultConfigProvider.textContent = config.providerId ?? "Not set";
     defaultConfigModel.textContent = config.modelId ?? "Not set";
     defaultConfigBaseUrl.textContent = config.baseUrl ?? "Not set";
@@ -606,14 +1033,17 @@ function optionalValue(value: string | undefined): string | undefined {
 }
 
 function syncConfigurationLock(): void {
-  const locked = currentTask.taskId !== undefined;
+  const locked =
+    (currentTask.taskId !== undefined && !newTaskConfirmationPending) ||
+    currentTask.configurationSaving;
   const usesCustomBaseUrl = providerInput.value === "openai-compatible";
   workspaceInput.disabled = locked;
   chooseWorkspaceButton.disabled = locked;
   providerInput.disabled = locked;
   modelInput.disabled = locked || !usesCustomBaseUrl;
   baseUrlInput.disabled = locked || !usesCustomBaseUrl;
-  apiKeyInput.disabled = locked || !usesCustomBaseUrl;
+  apiKeyInput.disabled =
+    !usesCustomBaseUrl || (locked && apiKeyInput.value.trim().length > 0);
   approvalModeInput.disabled = locked;
 }
 
@@ -635,13 +1065,14 @@ function applyTaskConfiguration(configuration: TaskConfiguration): void {
   baseUrlInput.value = configuration.baseUrl;
   apiKeyInput.value = configuration.apiKey;
   approvalModeInput.value = configuration.approvalMode;
+  syncWorkspaceShortcut(configuration.workspace);
   syncProviderFields();
   syncApprovalModeNote();
 }
 
 function createTask(
   taskEmptyState: HTMLElement,
-  configuration?: TaskConfiguration,
+  configuration: TaskConfiguration,
 ): TaskRecord {
   const content = document.createElement("div");
   content.className = "task-transcript";
@@ -654,18 +1085,98 @@ function createTask(
     title: "Untitled task",
     running: false,
     lastRunFailed: false,
+    configurationSaved: false,
+    configurationSaving: false,
     configuration,
     emptyState: taskEmptyState,
     scrollTop: 0,
   };
 }
 
+async function restoreStoredTasks(storedTasks: StoredTask[]): Promise<void> {
+  if (storedTasks.length === 0) {
+    return;
+  }
+
+  cancelPendingTranscriptScroll();
+  tasks.splice(0, tasks.length);
+  transcript.replaceChildren();
+
+  for (const stored of storedTasks) {
+    const configuration: TaskConfiguration = {
+      workspace: stored.configuration.workspace,
+      provider: stored.configuration.providerId ?? "",
+      model: stored.configuration.modelId ?? "",
+      baseUrl: stored.configuration.baseUrl ?? "",
+      apiKey: "",
+      approvalMode: stored.configuration.approvalMode,
+    };
+    const restoredEmptyState = emptyStateTemplate.cloneNode(true) as HTMLElement;
+    restoredEmptyState.hidden = stored.configuration.started;
+    const task = createTask(restoredEmptyState, configuration);
+    task.configurationId = stored.configuration.taskId;
+    task.configurationSaved = true;
+    if (stored.configuration.started) {
+      task.taskId = stored.configuration.taskId;
+    }
+    task.title = stored.configuration.title;
+    task.workspace = stored.configuration.workspace;
+    task.lastRunFailed = stored.configuration.lastStatus === "failed";
+
+    for (const record of stored.conversation) {
+      if (record.type === "user.message") {
+        appendUserMessage(task.content, record.prompt, task.renderKey);
+      } else if (record.type === "agent.event") {
+        const result = appendAgentEvent(task.content, record.event, task.renderKey);
+        if (result?.failed) {
+          task.lastRunFailed = true;
+        }
+      } else {
+        appendNotice(task.content, record.message, record.tone, task.renderKey);
+      }
+    }
+    task.content
+      .querySelectorAll(".agent-activity")
+      .forEach((activity) => activity.remove());
+
+    task.content.hidden = tasks.length > 0;
+    tasks.push(task);
+    transcript.append(task.content);
+  }
+
+  currentTask = tasks[0];
+  applyTaskConfiguration(currentTask.configuration);
+  transcript.scrollTop = transcript.scrollHeight;
+  currentTask.scrollTop = transcript.scrollTop;
+  syncTaskControls();
+  renderTaskList();
+}
+
 function renderTaskList(): void {
-  const items = tasks.map((task) => {
+  const query = taskSearchInput?.value.trim().toLocaleLowerCase() ?? "";
+  const visibleTasks = tasks.filter((task) => {
+    const hasTask =
+      task.taskId !== undefined ||
+      task.configurationId !== undefined ||
+      task.emptyState.hidden;
+    if (!hasTask) {
+      return false;
+    }
+    const matchesSearch =
+      !query || task.title.toLocaleLowerCase().includes(query);
+    return matchesSearch;
+  });
+
+  const items = visibleTasks.map((task) => {
     const button = document.createElement("button");
     button.className = "task-item";
     button.type = "button";
     button.dataset.active = String(task === currentTask);
+    button.dataset.state = task.running
+      ? "running"
+      : task.lastRunFailed
+        ? "failed"
+        : "done";
     if (task === currentTask) {
       button.setAttribute("aria-current", "true");
     }
@@ -680,6 +1191,8 @@ function renderTaskList(): void {
           ? "Failed — check response"
           : task.taskId
             ? "Ready for follow-up"
+            : task.configurationSaved
+              ? "Configuration saved"
             : task.emptyState.hidden
               ? "Needs attention"
               : "Not started";
@@ -690,6 +1203,7 @@ function renderTaskList(): void {
   });
 
   taskList.replaceChildren(...items);
+  taskListEmpty.hidden = visibleTasks.length > 0 || query.length > 0;
 }
 
 function taskTitleFrom(prompt: string): string {
@@ -699,6 +1213,20 @@ function taskTitleFrom(prompt: string): string {
 
 function isRecord(value: JsonValue | undefined): value is Record<string, JsonValue> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function compactWorkspacePath(path: string): string {
+  const home = "/Users/";
+  if (path.startsWith(home)) {
+    const parts = path.split("/").filter(Boolean);
+    return parts.length > 2 ? `~/${parts.slice(2).join("/")}` : "~";
+  }
+  return path;
+}
+
+function syncWorkspaceShortcut(workspace: string): void {
+  workspaceShortcutLabel.textContent =
+    compactWorkspacePath(workspace.trim()) || "No workspace selected";
 }
 
 function requireElement<T extends Element>(selector: string): T {

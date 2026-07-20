@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 5;
 
 export type JsonValue =
   | null
@@ -21,6 +21,63 @@ export interface StartTaskPayload {
   baseUrl?: string;
 }
 
+export interface SendTaskPayload {
+  taskId: string;
+  prompt: string;
+  workspace?: string;
+  approvalMode?: ApprovalMode;
+  providerId?: string;
+  modelId?: string;
+  apiKey?: string;
+  baseUrl?: string;
+}
+
+export interface SaveTaskConfigurationPayload {
+  taskId: string;
+  workspace: string;
+  approvalMode: ApprovalMode;
+  providerId?: string;
+  modelId?: string;
+  baseUrl?: string;
+}
+
+export interface StoredTaskConfiguration {
+  taskId: string;
+  title: string;
+  workspace: string;
+  approvalMode: ApprovalMode;
+  providerId?: string;
+  modelId?: string;
+  baseUrl?: string;
+  createdAt: string;
+  updatedAt: string;
+  lastStatus: "running" | "idle" | "failed";
+  started: boolean;
+}
+
+export type StoredConversationRecord =
+  | {
+      type: "user.message";
+      timestamp: string;
+      prompt: string;
+    }
+  | {
+      type: "agent.event";
+      timestamp: string;
+      event: JsonValue;
+    }
+  | {
+      type: "task.notice";
+      timestamp: string;
+      tone: "warn" | "error";
+      message: string;
+    };
+
+export interface StoredTask {
+  configuration: StoredTaskConfiguration;
+  conversation: StoredConversationRecord[];
+}
+
 export type HostCommand =
   | {
       id: string;
@@ -34,10 +91,16 @@ export type HostCommand =
   | {
       id: string;
       type: "task.send";
-      payload: {
-        taskId: string;
-        prompt: string;
-      };
+      payload: SendTaskPayload;
+    }
+  | {
+      id: string;
+      type: "task.list";
+    }
+  | {
+      id: string;
+      type: "task.config.save";
+      payload: SaveTaskConfigurationPayload;
     }
   | {
       id: string;
@@ -108,11 +171,11 @@ export function isHostCommand(value: unknown): value is HostCommand {
     case "task.start":
       return isStartTaskPayload(value.payload);
     case "task.send":
-      return (
-        isRecord(value.payload) &&
-        typeof value.payload.taskId === "string" &&
-        typeof value.payload.prompt === "string"
-      );
+      return isSendTaskPayload(value.payload);
+    case "task.list":
+      return true;
+    case "task.config.save":
+      return isSaveTaskConfigurationPayload(value.payload);
     case "task.abort":
       return (
         isRecord(value.payload) &&
@@ -130,6 +193,39 @@ export function isHostCommand(value: unknown): value is HostCommand {
   }
 }
 
+function isSaveTaskConfigurationPayload(
+  value: unknown,
+): value is SaveTaskConfigurationPayload {
+  return (
+    isRecord(value) &&
+    typeof value.taskId === "string" &&
+    typeof value.workspace === "string" &&
+    optionalString(value.providerId) &&
+    optionalString(value.modelId) &&
+    optionalString(value.baseUrl) &&
+    (value.approvalMode === "ask-first" ||
+      value.approvalMode === "auto" ||
+      value.approvalMode === "full-access")
+  );
+}
+
+function isSendTaskPayload(value: unknown): value is SendTaskPayload {
+  return (
+    isRecord(value) &&
+    typeof value.taskId === "string" &&
+    typeof value.prompt === "string" &&
+    optionalString(value.workspace) &&
+    optionalString(value.providerId) &&
+    optionalString(value.modelId) &&
+    optionalString(value.apiKey) &&
+    optionalString(value.baseUrl) &&
+    (value.approvalMode === undefined ||
+      value.approvalMode === "ask-first" ||
+      value.approvalMode === "auto" ||
+      value.approvalMode === "full-access")
+  );
+}
+
 function isStartTaskPayload(value: unknown): value is StartTaskPayload {
   return (
     isRecord(value) &&
@@ -145,6 +241,10 @@ function isStartTaskPayload(value: unknown): value is StartTaskPayload {
     (value.apiKey === undefined || typeof value.apiKey === "string") &&
     (value.baseUrl === undefined || typeof value.baseUrl === "string")
   );
+}
+
+function optionalString(value: unknown): boolean {
+  return value === undefined || typeof value === "string";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

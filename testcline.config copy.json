@@ -1,0 +1,9 @@
+{
+  "model": {
+    "providerId": "openai-compatible",
+    "modelId": "qwen3.6-plus",
+    "apiKey": "sk-cc2ffacd064a4c2cb121f94c29c40508",
+    "apiKeyEnv": "",
+    "baseUrl": "https://llm-78imaqrcvd56w70f.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+  }
+}

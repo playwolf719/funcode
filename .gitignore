@@ -26,3 +26,6 @@ src-tauri/binaries/*
 *.njsproj
 *.sln
 *.sw?
+
+/storage/*
+!/storage/.gitkeep

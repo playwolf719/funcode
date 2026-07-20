@@ -33,6 +33,7 @@ approval prompts.
 │       ├── cline/                ClineCore task runtime and approval bridge
 │       ├── ipc/                  JSONL output and serialization
 │       └── main.ts               Sidecar process entry
+├── storage/                       Runtime task and conversation persistence
 ├── src/
 │   ├── features/
 │   │   ├── approvals/            Tool approval UI
@@ -117,6 +118,8 @@ Host commands include:
 - `system.ping`
 - `task.start`
 - `task.send`
+- `task.list`
+- `task.config.save`
 - `task.abort`
 - `approval.resolve`
 
@@ -131,6 +134,25 @@ Sidecar events include:
 
 The sidecar reserves stdout for JSONL protocol messages. Operational logs go to
 stderr and are bridged to the desktop as structured log events.
+
+## Persistent storage
+
+In development, FunCode creates the ignored `storage/` directory in the project
+root. Packaged builds use the operating system's application-data directory.
+Set `TESTCLINE_STORAGE=/absolute/path` to override either location.
+
+```text
+storage/
+├── tasks/
+│   └── <task-id>/
+│       ├── task.json              Task workspace and model configuration
+│       └── conversation.jsonl     Append-only user and agent event history
+└── cline/                         Cline SDK session data used to resume chats
+```
+
+Task files deliberately exclude API keys. Default-config credentials are loaded
+again when the app restarts; an OpenAI-compatible task asks for its API key
+before the first resumed follow-up.
 
 ## Security notes
 

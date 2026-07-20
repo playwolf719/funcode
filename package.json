@@ -16,14 +16,15 @@
     "tauri": "node scripts/tauri.mjs"
   },
   "dependencies": {
-    "@testcline/protocol": "*",
+    "@phosphor-icons/web": "^2.1.2",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2",
-    "@tauri-apps/plugin-opener": "^2"
+    "@tauri-apps/plugin-opener": "^2",
+    "@testcline/protocol": "*"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
-    "vite": "^6.0.3",
-    "typescript": "~5.6.2"
+    "typescript": "~5.6.2",
+    "vite": "^6.0.3"
   }
 }

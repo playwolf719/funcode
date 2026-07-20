@@ -4,8 +4,11 @@ import { PROTOCOL_VERSION } from "@testcline/protocol";
 import type {
   HostCommand,
   JsonValue,
+  SaveTaskConfigurationPayload,
+  SendTaskPayload,
   SidecarEvent,
   StartTaskPayload,
+  StoredTask,
 } from "@testcline/protocol";
 
 export interface DefaultConfigSummary {
@@ -18,6 +21,7 @@ export interface DefaultConfigSummary {
 
 export interface AppContext {
   currentDirectory: string;
+  storageDirectory: string;
   defaultConfig?: DefaultConfigSummary;
   defaultConfigError?: string;
 }
@@ -81,14 +85,32 @@ export class AgentClient {
     });
   }
 
-  sendTask(taskId: string, prompt: string): Promise<JsonValue | undefined> {
+  sendTask(payload: SendTaskPayload): Promise<JsonValue | undefined> {
     return this.sendCommand({
       id: crypto.randomUUID(),
       type: "task.send",
-      payload: {
-        taskId,
-        prompt,
-      },
+      payload,
+    });
+  }
+
+  async listTasks(): Promise<StoredTask[]> {
+    const payload = await this.sendCommand({
+      id: crypto.randomUUID(),
+      type: "task.list",
+    });
+    if (!Array.isArray(payload)) {
+      throw new Error("Sidecar returned an invalid stored task list.");
+    }
+    return payload as unknown as StoredTask[];
+  }
+
+  saveTaskConfiguration(
+    payload: SaveTaskConfigurationPayload,
+  ): Promise<JsonValue | undefined> {
+    return this.sendCommand({
+      id: crypto.randomUUID(),
+      type: "task.config.save",
+      payload,
     });
   }
 

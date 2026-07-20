@@ -28,6 +28,7 @@ impl Default for SidecarState {
 #[serde(rename_all = "camelCase")]
 pub struct AppContext {
     current_directory: String,
+    storage_directory: String,
     default_config: Option<DefaultConfigSummary>,
     default_config_error: Option<String>,
 }
@@ -43,20 +44,22 @@ pub struct DefaultConfigSummary {
 }
 
 #[tauri::command]
-pub fn app_context() -> AppContext {
+pub fn app_context(app: AppHandle) -> Result<AppContext, String> {
     let current_directory = project_directory()
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let storage_directory = storage_directory(&app)?;
     let (default_config, default_config_error) = match read_default_config_summary() {
         Ok(summary) => (summary, None),
         Err(error) => (None, Some(error)),
     };
 
-    AppContext {
+    Ok(AppContext {
         current_directory,
+        storage_directory: storage_directory.to_string_lossy().into_owned(),
         default_config,
         default_config_error,
-    }
+    })
 }
 
 #[tauri::command]
@@ -77,25 +80,30 @@ pub fn sidecar_start(app: AppHandle, state: State<'_, SidecarState>) -> Result<(
     if let Some(config_path) = default_config_path() {
         command = command.env("TESTCLINE_CONFIG", config_path);
     }
+    let storage_directory = storage_directory(&app)?;
+    std::fs::create_dir_all(storage_directory.join("tasks"))
+        .map_err(|error| format!("Unable to create storage directory: {error}"))?;
+    std::fs::create_dir_all(storage_directory.join("cline"))
+        .map_err(|error| format!("Unable to create Cline storage directory: {error}"))?;
+    command = command
+        .env("TESTCLINE_STORAGE", &storage_directory)
+        .env("CLINE_DATA_DIR", storage_directory.join("cline"));
     let (mut receiver, child) = command.spawn().map_err(|error| error.to_string())?;
     *child_guard = Some(child);
     drop(child_guard);
 
     let event_app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let mut stdout_buffer = Vec::new();
         while let Some(event) = receiver.recv().await {
             match event {
                 CommandEvent::Stdout(bytes) => {
-                    let output = String::from_utf8_lossy(&bytes);
-                    for line in output.lines().filter(|line| !line.trim().is_empty()) {
-                        match serde_json::from_str::<Value>(line) {
-                            Ok(payload) => emit_value(&event_app, payload),
-                            Err(_) => emit_log(
-                                &event_app,
-                                "warn",
-                                format!("Ignored non-JSON sidecar output: {line}"),
-                            ),
-                        }
+                    stdout_buffer.extend_from_slice(&bytes);
+                    while let Some(newline) =
+                        stdout_buffer.iter().position(|byte| *byte == b'\n')
+                    {
+                        let line: Vec<u8> = stdout_buffer.drain(..=newline).collect();
+                        emit_sidecar_line(&event_app, &line[..line.len() - 1]);
                     }
                 }
                 CommandEvent::Stderr(bytes) => {
@@ -108,6 +116,10 @@ pub fn sidecar_start(app: AppHandle, state: State<'_, SidecarState>) -> Result<(
                     emit_log(&event_app, "error", error);
                 }
                 CommandEvent::Terminated(payload) => {
+                    if !stdout_buffer.is_empty() {
+                        emit_sidecar_line(&event_app, &stdout_buffer);
+                        stdout_buffer.clear();
+                    }
                     emit_value(
                         &event_app,
                         json!({
@@ -165,6 +177,23 @@ fn emit_value(app: &AppHandle, value: Value) {
     let _ = app.emit(SIDECAR_EVENT, value);
 }
 
+fn emit_sidecar_line(app: &AppHandle, bytes: &[u8]) {
+    let line = String::from_utf8_lossy(bytes);
+    let line = line.trim();
+    if line.is_empty() {
+        return;
+    }
+
+    match serde_json::from_str::<Value>(line) {
+        Ok(payload) => emit_value(app, payload),
+        Err(_) => emit_log(
+            app,
+            "warn",
+            format!("Ignored non-JSON sidecar output: {line}"),
+        ),
+    }
+}
+
 fn emit_log(app: &AppHandle, level: &str, message: String) {
     emit_value(
         app,
@@ -188,6 +217,22 @@ fn project_directory() -> Option<PathBuf> {
             path
         }
     })
+}
+
+fn storage_directory(app: &AppHandle) -> Result<PathBuf, String> {
+    if let Some(explicit_path) = std::env::var_os("TESTCLINE_STORAGE") {
+        return Ok(PathBuf::from(explicit_path));
+    }
+
+    #[cfg(debug_assertions)]
+    if let Some(project) = project_directory() {
+        return Ok(project.join("storage"));
+    }
+
+    app.path()
+        .app_data_dir()
+        .map(|path| path.join("storage"))
+        .map_err(|error| format!("Unable to resolve the application data directory: {error}"))
 }
 
 fn default_config_path() -> Option<PathBuf> {
