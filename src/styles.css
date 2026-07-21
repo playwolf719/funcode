@@ -108,8 +108,7 @@ summary:focus-visible {
 
 .topbar {
   grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: 98px minmax(0, 1fr);
+  display: flex;
   align-items: center;
   min-width: 0;
   height: var(--topbar-height);
@@ -117,30 +116,6 @@ summary:focus-visible {
   background: rgba(255, 255, 255, 0.96);
   border-bottom: 1px solid var(--line);
   -webkit-app-region: drag;
-}
-
-.window-controls {
-  display: flex;
-  gap: 10px;
-}
-
-.window-control {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.08);
-}
-
-.window-control--close {
-  background: #ff5f57;
-}
-
-.window-control--minimize {
-  background: #febc2e;
-}
-
-.window-control--maximize {
-  background: #28c840;
 }
 
 .topbar__identity {
@@ -458,8 +433,7 @@ summary:focus-visible {
   font-size: 13px;
 }
 
-.workspace-shortcut,
-.branch-status {
+.workspace-shortcut {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -470,8 +444,7 @@ summary:focus-visible {
   flex: 1;
 }
 
-.workspace-shortcut i,
-.branch-status i {
+.workspace-shortcut i {
   font-size: 18px;
 }
 
@@ -479,33 +452,6 @@ summary:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.branch-status {
-  margin-left: 18px;
-}
-
-.status-dot {
-  width: 8px;
-  height: 8px;
-  margin-left: 2px;
-  background: #a3aabb;
-  border-radius: 50%;
-}
-
-.status-dot[data-status="ready"],
-.status-dot[data-status="idle"] {
-  background: #27b866;
-}
-
-.status-dot[data-status="busy"],
-.status-dot[data-status="starting"] {
-  background: var(--amber);
-  animation: pulse 1.5s ease-in-out infinite;
-}
-
-.status-dot[data-status="stopped"] {
-  background: var(--red);
 }
 
 .workspace {

@@ -90,8 +90,6 @@ const runButton = requireElement<HTMLButtonElement>("#run-button");
 const runButtonLabel =
   requireElement<HTMLElement>("#run-button-label");
 const stopButton = requireElement<HTMLButtonElement>("#stop-button");
-const statusDot = requireElement<HTMLElement>("#status-dot");
-const statusLabel = requireElement<HTMLElement>("#status-label");
 const activityLabel = requireElement<HTMLElement>("#activity-label");
 const inspectorPanel = requireElement<HTMLElement>(".inspector");
 const inspectorToggle =
@@ -255,7 +253,7 @@ promptInput.addEventListener("keydown", (event) => {
 async function initialize(): Promise<void> {
   syncProviderFields();
   syncApprovalModeNote();
-  setStatus("starting", "Starting agent");
+  setStatus("Starting agent");
   client.subscribe(handleSidecarEvent);
 
   try {
@@ -269,13 +267,13 @@ async function initialize(): Promise<void> {
   } catch (error) {
     if (!("__TAURI_INTERNALS__" in window)) {
       handleConfigurationChange();
-      setStatus("ready", "Ready");
+      setStatus("Ready");
       beginNewTaskConfirmation();
       return;
     }
     handleConfigurationChange();
     showError(error);
-    setStatus("stopped", "Agent unavailable");
+    setStatus("Agent unavailable");
     beginNewTaskConfirmation();
   }
 }
@@ -444,10 +442,10 @@ async function submitTaskPrompt(): Promise<void> {
 function handleSidecarEvent(event: SidecarEvent): void {
   switch (event.type) {
     case "system.ready":
-      setStatus("ready", "Ready");
+      setStatus("Ready");
       break;
     case "system.status":
-      setStatus(event.status, event.detail ?? labelForStatus(event.status));
+      setStatus(event.detail ?? labelForStatus(event.status));
       if (event.status === "stopped") {
         for (const task of tasks) {
           task.running = false;
@@ -968,9 +966,7 @@ function syncApprovalModeNote(): void {
   approvalModeNote.textContent = notes[approvalModeInput.value as ApprovalMode];
 }
 
-function setStatus(status: string, label: string): void {
-  statusDot.dataset.status = status;
-  statusLabel.textContent = label;
+function setStatus(label: string): void {
   activityLabel.textContent = label;
 }
 
