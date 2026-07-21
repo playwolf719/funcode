@@ -112,9 +112,14 @@ async function dispatch(command: HostCommand): Promise<JsonValue | undefined> {
       return undefined;
     case "task.list":
       return toJsonValue(await service.listTasks());
+    case "task.delete":
+      await service.deleteTask(command.payload.taskId);
+      return undefined;
     case "task.config.save":
       await service.saveTaskConfiguration(command.payload);
       return undefined;
+    case "connection.credential.available":
+      return service.hasSavedCredential(command.payload);
     case "task.abort":
       await service.abortTask(command.payload.taskId, command.payload.reason);
       return undefined;

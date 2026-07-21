@@ -296,6 +296,11 @@ summary:focus-visible {
   scrollbar-width: thin;
 }
 
+.task-item-row {
+  position: relative;
+  min-width: 0;
+}
+
 .task-item {
   position: relative;
   display: flex;
@@ -303,7 +308,8 @@ summary:focus-visible {
   align-items: flex-start;
   min-width: 0;
   min-height: 66px;
-  padding: 12px 14px 11px 35px;
+  width: 100%;
+  padding: 12px 44px 11px 35px;
   color: #6e788e;
   background: transparent;
   border: 0;
@@ -343,6 +349,51 @@ summary:focus-visible {
 .task-item[data-active="true"] {
   color: #28334b;
   background: #f0f2ff;
+}
+
+.task-item:disabled {
+  cursor: default;
+}
+
+.task-item-delete {
+  position: absolute;
+  top: 50%;
+  right: 9px;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: #929bad;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  opacity: 0;
+  place-items: center;
+  transform: translateY(-50%);
+  transition:
+    color 150ms ease,
+    background 150ms ease,
+    opacity 150ms ease;
+}
+
+.task-item-row:hover .task-item-delete,
+.task-item-row:focus-within .task-item-delete,
+.task-item-delete:disabled {
+  opacity: 1;
+}
+
+.task-item-delete:hover:not(:disabled) {
+  color: var(--red);
+  background: #fff0f1;
+}
+
+.task-item-delete:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.task-item-delete .ph-spinner-gap {
+  animation: config-save-spin 900ms linear infinite;
 }
 
 .task-item strong {
@@ -1097,74 +1148,11 @@ summary:focus-visible {
   margin-top: 42px;
 }
 
-.model-connection-note {
-  margin-bottom: 4px;
-}
-
-.config-summary {
-  margin-top: 12px;
-  padding: 12px;
-  background: #f8f9fc;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-
-.config-summary__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding-bottom: 9px;
-  border-bottom: 1px solid var(--line);
-  color: #68748a;
-  font-size: 10px;
-}
-
-.config-summary__header strong {
-  color: var(--green);
-}
-
-.config-summary dl {
-  margin: 8px 0 0;
-}
-
-.config-summary dl > div {
-  display: grid;
-  grid-template-columns: 68px minmax(0, 1fr);
-  gap: 8px;
-  padding: 4px 0;
-}
-
-.config-summary dt,
-.config-summary dd {
-  font-size: 10px;
-}
-
-.config-summary dt {
-  color: #8791a4;
-}
-
-.config-summary dd {
-  overflow-wrap: anywhere;
-  margin: 0;
-  color: #344057;
-  font-family: var(--mono);
-}
-
-.config-summary > p {
-  overflow: hidden;
-  margin: 7px 0 0;
-  color: #939bad;
-  font-size: 9px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 #openai-compatible-fields {
   margin-top: 4px;
 }
 
-.form-section--environment {
+.form-section--runtime {
   padding-top: 1px;
 }
 
@@ -1179,7 +1167,8 @@ summary:focus-visible {
   border-top: 1px solid var(--line);
 }
 
-.inspector__footer button {
+.inspector__footer button,
+.new-task-confirmation button {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1193,7 +1182,8 @@ summary:focus-visible {
   font-size: 13px;
 }
 
-.inspector__footer button:hover {
+.inspector__footer button:hover,
+.new-task-confirmation button:hover {
   color: var(--accent);
   border-color: #c5cdf9;
 }
@@ -1263,6 +1253,14 @@ summary:focus-visible {
   min-width: 0;
 }
 
+.new-task-confirmation {
+  flex: 0 0 auto;
+  padding: 17px 19px 19px;
+  background: #f8f8ff;
+  border-top: 1px solid #eceefe;
+  border-bottom: 1px solid var(--line);
+}
+
 .new-task-confirmation__copy {
   margin-bottom: 15px;
 }
@@ -1291,17 +1289,17 @@ summary:focus-visible {
   gap: 9px;
 }
 
-.inspector__footer .new-task-confirmation__actions button {
+.new-task-confirmation__actions button {
   min-height: 44px;
 }
 
-.inspector__footer .new-task-confirmation__actions .new-task-confirmation__confirm {
+.new-task-confirmation__actions .new-task-confirmation__confirm {
   color: #fff;
   background: var(--accent);
   border-color: var(--accent);
 }
 
-.inspector__footer .new-task-confirmation__actions .new-task-confirmation__confirm:hover {
+.new-task-confirmation__actions .new-task-confirmation__confirm:hover {
   color: #fff;
   background: var(--accent-deep);
   border-color: var(--accent-deep);

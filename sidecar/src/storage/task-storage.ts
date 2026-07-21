@@ -4,11 +4,11 @@ import {
   readFile,
   readdir,
   rename,
+  rm,
   writeFile,
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type {
-  JsonValue,
   SaveTaskConfigurationPayload,
   StartTaskPayload,
   StoredConversationRecord,
@@ -64,11 +64,6 @@ export class TaskStorage {
         lastStatus: "running",
         started: true,
       });
-      await this.appendRecordFile(payload.taskId, {
-        type: "user.message",
-        timestamp: now,
-        prompt: payload.prompt,
-      });
     });
   }
 
@@ -96,34 +91,6 @@ export class TaskStorage {
     });
   }
 
-  async appendUserMessage(taskId: string, prompt: string): Promise<void> {
-    const timestamp = new Date().toISOString();
-    await this.enqueue(taskId, async () => {
-      const task = await this.requireTask(taskId);
-      await this.appendRecordFile(taskId, {
-        type: "user.message",
-        timestamp,
-        prompt,
-      });
-      await this.writeTaskFile({
-        ...task,
-        updatedAt: timestamp,
-        lastStatus: "running",
-      });
-    });
-  }
-
-  async appendAgentEvent(taskId: string, event: JsonValue): Promise<void> {
-    await this.enqueue(taskId, async () => {
-      await this.ensureTaskDirectory(taskId);
-      await this.appendRecordFile(taskId, {
-        type: "agent.event",
-        timestamp: new Date().toISOString(),
-        event,
-      });
-    });
-  }
-
   async appendNotice(
     taskId: string,
     message: string,
@@ -131,7 +98,7 @@ export class TaskStorage {
   ): Promise<void> {
     await this.enqueue(taskId, async () => {
       await this.ensureTaskDirectory(taskId);
-      await this.appendRecordFile(taskId, {
+      await this.appendEventFile(taskId, {
         type: "task.notice",
         timestamp: new Date().toISOString(),
         tone,
@@ -167,7 +134,7 @@ export class TaskStorage {
     }
     return {
       configuration,
-      conversation: await this.loadConversation(taskId),
+      conversation: await this.loadTaskEvents(taskId),
     };
   }
 
@@ -199,6 +166,16 @@ export class TaskStorage {
       );
   }
 
+  async deleteTask(taskId: string): Promise<void> {
+    await this.initialize();
+    await this.enqueue(taskId, async () => {
+      await rm(this.taskDirectory(taskId), {
+        recursive: true,
+        force: true,
+      });
+    });
+  }
+
   async flush(): Promise<void> {
     while (this.queues.size > 0) {
       await Promise.all(this.queues.values());
@@ -209,14 +186,6 @@ export class TaskStorage {
     await this.initialize();
     validateTaskId(taskId);
     await mkdir(this.taskDirectory(taskId), { recursive: true });
-  }
-
-  private async requireTask(taskId: string): Promise<StoredTaskFile> {
-    const task = await this.loadTaskFile(taskId);
-    if (!task) {
-      throw new Error(`Stored task ${taskId} was not found.`);
-    }
-    return task;
   }
 
   private async loadTaskFile(taskId: string): Promise<StoredTaskFile | undefined> {
@@ -238,15 +207,23 @@ export class TaskStorage {
     }
   }
 
-  private async loadConversation(
+  private async loadTaskEvents(
     taskId: string,
+  ): Promise<StoredConversationRecord[]> {
+    const events = await this.loadRecordFile(
+      join(this.taskDirectory(taskId), "events.jsonl"),
+    );
+    return events.sort((left, right) =>
+      left.timestamp.localeCompare(right.timestamp),
+    );
+  }
+
+  private async loadRecordFile(
+    path: string,
   ): Promise<StoredConversationRecord[]> {
     let source: string;
     try {
-      source = await readFile(
-        join(this.taskDirectory(taskId), "conversation.jsonl"),
-        "utf8",
-      );
+      source = await readFile(path, "utf8");
     } catch (error) {
       if (isFileNotFound(error)) {
         return [];
@@ -285,12 +262,12 @@ export class TaskStorage {
     await rename(temporary, destination);
   }
 
-  private async appendRecordFile(
+  private async appendEventFile(
     taskId: string,
-    record: StoredConversationRecord,
+    record: Extract<StoredConversationRecord, { type: "task.notice" }>,
   ): Promise<void> {
     await appendFile(
-      join(this.taskDirectory(taskId), "conversation.jsonl"),
+      join(this.taskDirectory(taskId), "events.jsonl"),
       `${JSON.stringify(record)}\n`,
       { encoding: "utf8", mode: 0o600 },
     );
@@ -395,20 +372,6 @@ function parseConversationRecord(
   if (!isRecord(value) || typeof value.timestamp !== "string") {
     return undefined;
   }
-  if (value.type === "user.message" && typeof value.prompt === "string") {
-    return {
-      type: "user.message",
-      timestamp: value.timestamp,
-      prompt: value.prompt,
-    };
-  }
-  if (value.type === "agent.event" && isJsonValue(value.event)) {
-    return {
-      type: "agent.event",
-      timestamp: value.timestamp,
-      event: value.event,
-    };
-  }
   if (
     value.type === "task.notice" &&
     (value.tone === "warn" || value.tone === "error") &&
@@ -426,21 +389,6 @@ function parseConversationRecord(
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
-}
-
-function isJsonValue(value: unknown): value is JsonValue {
-  if (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  ) {
-    return true;
-  }
-  if (Array.isArray(value)) {
-    return value.every(isJsonValue);
-  }
-  return isRecord(value) && Object.values(value).every(isJsonValue);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

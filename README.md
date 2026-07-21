@@ -84,33 +84,6 @@ required target-triple naming:
 src-tauri/binaries/testcline-agent-<target-triple>[.exe]
 ```
 
-## Default model configuration
-
-Configure the model once in the ignored project-root file
-`testcline.config.json`. The app's model fields can then stay blank:
-
-```json
-{
-  "model": {
-    "providerId": "anthropic",
-    "modelId": "claude-sonnet-4-6",
-    "apiKey": "",
-    "apiKeyEnv": "ANTHROPIC_API_KEY",
-    "baseUrl": ""
-  }
-}
-```
-
-Set `apiKey` directly for local development, or leave it blank and name an
-environment variable in `apiKeyEnv`. When this file is readable, the app shows
-its model settings as a read-only summary; the API key itself stays outside the
-WebView. If no readable file is found, the app switches to OpenAI-compatible
-mode and asks for the model, Base URL, and API key.
-
-The real config is ignored by Git; `testcline.config.example.json` is the safe
-template. To keep the config elsewhere, start Tauri with
-`TESTCLINE_CONFIG=/absolute/path/to/config.json`.
-
 ## Protocol
 
 Host commands include:
@@ -118,6 +91,7 @@ Host commands include:
 - `system.ping`
 - `task.start`
 - `task.send`
+- `task.delete`
 - `task.list`
 - `task.config.save`
 - `task.abort`
@@ -146,22 +120,38 @@ storage/
 ├── tasks/
 │   └── <task-id>/
 │       ├── task.json              Task workspace and model configuration
-│       └── conversation.jsonl     Append-only user and agent event history
-└── cline/                         Cline SDK session data used to resume chats
+│       └── events.jsonl           FunCode-only notices and lifecycle events
+└── cline/
+    ├── db/sessions.db             Cline session metadata and lookup index
+    └── sessions/<session-id>/
+        └── <session-id>.messages.json
+                                    Authoritative model conversation
 ```
 
-Task files deliberately exclude API keys. Default-config credentials are loaded
-again when the app restarts; an OpenAI-compatible task asks for its API key
-before the first resumed follow-up.
+FunCode does not duplicate user or assistant messages. Task history is projected
+from Cline's persisted session messages when the app starts, while
+`events.jsonl` contains only application-specific records such as cancellation
+and failure notices. Legacy `conversation.jsonl` files are not read or written.
+The `tasks/` index also keeps configurations saved before their first Cline
+session starts; removing it requires either making those drafts ephemeral or
+migrating drafts and FunCode-only notices into Cline-owned metadata.
+
+API keys are stored as plaintext per model connection in the
+`funcode_connection_credentials` table inside Cline's `db/sessions.db`. A saved
+credential can be reused by new tasks that use the same provider, model, and
+Base URL. Task metadata, task-list responses, and restored frontend state do not
+contain the credential. The API key field shows a masked saved state after the
+sidecar confirms that a matching credential exists.
 
 ## Security notes
 
 - The frontend does not receive Tauri shell-plugin permissions.
 - Rust owns sidecar start, write, stop, and event forwarding.
-- API keys from the default config are read only by the Node sidecar and are not
-  sent to the WebView. The local config is excluded from Git.
+- Persisted API keys are not returned to the WebView or written into task
+  metadata and Cline session manifests. They are plaintext in the local Cline
+  SQLite database, so filesystem access to that database exposes them.
 - Every task is scoped to the configured absolute workspace path.
 - Approval behavior is selected per task with Ask first, Auto, or Full access.
 
-For production, add OS-backed secret storage, native workspace selection,
-workspace path canonicalization, signed release binaries, and per-platform CI.
+For production, add native workspace selection, workspace path canonicalization,
+signed release binaries, and per-platform CI.

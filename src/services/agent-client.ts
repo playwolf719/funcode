@@ -11,21 +11,6 @@ import type {
   StoredTask,
 } from "@testcline/protocol";
 
-export interface DefaultConfigSummary {
-  path: string;
-  providerId?: string;
-  modelId?: string;
-  baseUrl?: string;
-  credential: string;
-}
-
-export interface AppContext {
-  currentDirectory: string;
-  storageDirectory: string;
-  defaultConfig?: DefaultConfigSummary;
-  defaultConfigError?: string;
-}
-
 interface PendingCommand {
   resolve: (value: JsonValue | undefined) => void;
   reject: (reason: Error) => void;
@@ -40,10 +25,6 @@ export class AgentClient {
   subscribe(listener: (event: SidecarEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
-  }
-
-  async getAppContext(): Promise<AppContext> {
-    return invoke<AppContext>("app_context");
   }
 
   async connect(): Promise<void> {
@@ -104,6 +85,14 @@ export class AgentClient {
     return payload as unknown as StoredTask[];
   }
 
+  deleteTask(taskId: string): Promise<JsonValue | undefined> {
+    return this.sendCommand({
+      id: crypto.randomUUID(),
+      type: "task.delete",
+      payload: { taskId },
+    });
+  }
+
   saveTaskConfiguration(
     payload: SaveTaskConfigurationPayload,
   ): Promise<JsonValue | undefined> {
@@ -112,6 +101,18 @@ export class AgentClient {
       type: "task.config.save",
       payload,
     });
+  }
+
+  hasSavedCredential(configuration: {
+    providerId: string;
+    modelId: string;
+    baseUrl: string;
+  }): Promise<boolean> {
+    return this.sendCommand({
+      id: crypto.randomUUID(),
+      type: "connection.credential.available",
+      payload: configuration,
+    }).then((value) => value === true);
   }
 
   abortTask(taskId: string): Promise<JsonValue | undefined> {

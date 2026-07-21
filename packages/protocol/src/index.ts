@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 11;
 
 export type JsonValue =
   | null
@@ -38,7 +38,14 @@ export interface SaveTaskConfigurationPayload {
   approvalMode: ApprovalMode;
   providerId?: string;
   modelId?: string;
+  apiKey?: string;
   baseUrl?: string;
+}
+
+export interface ConnectionCredentialPayload {
+  providerId: string;
+  modelId: string;
+  baseUrl: string;
 }
 
 export interface StoredTaskConfiguration {
@@ -55,16 +62,20 @@ export interface StoredTaskConfiguration {
   started: boolean;
 }
 
+/**
+ * UI-facing conversation projection. Model context remains authoritative in
+ * Cline's persisted session messages; these records are produced on read.
+ */
 export type StoredConversationRecord =
   | {
       type: "user.message";
       timestamp: string;
-      prompt: string;
+      content: string;
     }
   | {
-      type: "agent.event";
+      type: "assistant.message";
       timestamp: string;
-      event: JsonValue;
+      content: string;
     }
   | {
       type: "task.notice";
@@ -99,8 +110,20 @@ export type HostCommand =
     }
   | {
       id: string;
+      type: "task.delete";
+      payload: {
+        taskId: string;
+      };
+    }
+  | {
+      id: string;
       type: "task.config.save";
       payload: SaveTaskConfigurationPayload;
+    }
+  | {
+      id: string;
+      type: "connection.credential.available";
+      payload: ConnectionCredentialPayload;
     }
   | {
       id: string;
@@ -174,8 +197,15 @@ export function isHostCommand(value: unknown): value is HostCommand {
       return isSendTaskPayload(value.payload);
     case "task.list":
       return true;
+    case "task.delete":
+      return (
+        isRecord(value.payload) &&
+        typeof value.payload.taskId === "string"
+      );
     case "task.config.save":
       return isSaveTaskConfigurationPayload(value.payload);
+    case "connection.credential.available":
+      return isConnectionCredentialPayload(value.payload);
     case "task.abort":
       return (
         isRecord(value.payload) &&
@@ -193,6 +223,17 @@ export function isHostCommand(value: unknown): value is HostCommand {
   }
 }
 
+function isConnectionCredentialPayload(
+  value: unknown,
+): value is ConnectionCredentialPayload {
+  return (
+    isRecord(value) &&
+    typeof value.providerId === "string" &&
+    typeof value.modelId === "string" &&
+    typeof value.baseUrl === "string"
+  );
+}
+
 function isSaveTaskConfigurationPayload(
   value: unknown,
 ): value is SaveTaskConfigurationPayload {
@@ -202,6 +243,7 @@ function isSaveTaskConfigurationPayload(
     typeof value.workspace === "string" &&
     optionalString(value.providerId) &&
     optionalString(value.modelId) &&
+    optionalString(value.apiKey) &&
     optionalString(value.baseUrl) &&
     (value.approvalMode === "ask-first" ||
       value.approvalMode === "auto" ||

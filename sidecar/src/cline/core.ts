@@ -1,22 +1,34 @@
 import { resolve } from "node:path";
 import { ClineCore } from "@cline/sdk";
 import type {
+  AgentResult,
   CoreSessionEvent,
+  MessageWithMetadata,
   StartSessionResult,
   ToolApprovalRequest,
   ToolPolicy,
 } from "@cline/sdk";
 import type {
   ApprovalMode,
+  ConnectionCredentialPayload,
   SaveTaskConfigurationPayload,
   SendTaskPayload,
   SidecarEvent,
   StartTaskPayload,
+  StoredConversationRecord,
   StoredTask,
 } from "@testcline/protocol";
 import { ApprovalBridge } from "./approvals.js";
-import { resolveModelConnection } from "../config.js";
+import {
+  mergeConversationRecords,
+  projectConversationMessages,
+} from "./message-projection.js";
+import {
+  resolveModelConnection,
+  type ResolvedModelConnection,
+} from "./model-connection.js";
 import { toJsonValue } from "../ipc/writer.js";
+import { CredentialStorage } from "../storage/credential-storage.js";
 import { TaskStorage } from "../storage/task-storage.js";
 
 const SYSTEM_PROMPT = [
@@ -32,10 +44,12 @@ export class ClineService {
   private readonly activeTaskIds = new Set<string>();
   private readonly hydratedTaskIds = new Set<string>();
   private readonly approvals: ApprovalBridge;
+  private readonly credentials: CredentialStorage;
   private readonly storage: TaskStorage;
 
   constructor(private readonly emit: (event: SidecarEvent) => void) {
     this.approvals = new ApprovalBridge(emit);
+    this.credentials = new CredentialStorage();
     this.storage = new TaskStorage();
   }
 
@@ -62,7 +76,10 @@ export class ClineService {
       detail: "Initializing ClineCore",
     });
 
-    await this.storage.initialize();
+    await Promise.all([
+      this.storage.initialize(),
+      this.credentials.initialize(),
+    ]);
     this.core = await ClineCore.create({
       clientName: "funcode-desktop",
       backendMode: "local",
@@ -82,14 +99,17 @@ export class ClineService {
           : undefined;
 
       const value = toJsonValue(event);
-      if (taskId && shouldPersistAgentEvent(event)) {
-        void this.storage.appendAgentEvent(taskId, value).catch((error: unknown) => {
-          console.error(
-            `Unable to persist event for task ${taskId}: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          );
-        });
+      const failureNotice = failureNoticeFor(event);
+      if (taskId && failureNotice) {
+        void this.storage
+          .appendNotice(taskId, failureNotice, "error")
+          .catch((error: unknown) => {
+            console.error(
+              `Unable to persist failure notice for task ${taskId}: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          });
       }
 
       this.emit({
@@ -110,10 +130,11 @@ export class ClineService {
     }
 
     const workspace = resolve(payload.workspace);
-    const model = await resolveModelConnection(payload);
+    const preparedPayload = await this.withSavedCredential(payload);
+    const model = resolveModelConnection(preparedPayload);
     const taskId = payload.taskId;
     await this.storage.createTask({
-      ...payload,
+      ...preparedPayload,
       workspace,
     });
     this.hydratedTaskIds.add(taskId);
@@ -121,21 +142,21 @@ export class ClineService {
 
     void this.core!
       .start({
-        prompt: payload.prompt,
+        prompt: preparedPayload.prompt,
         interactive: true,
         sessionMetadata: {
-          title: titleFromPrompt(payload.prompt),
+          title: titleFromPrompt(preparedPayload.prompt),
           funcode: {
             storageVersion: 1,
             workspace,
-            approvalMode: payload.approvalMode ?? "auto",
-            providerId: payload.providerId,
-            modelId: payload.modelId,
-            baseUrl: payload.baseUrl,
+            approvalMode: preparedPayload.approvalMode ?? "auto",
+            providerId: preparedPayload.providerId,
+            modelId: preparedPayload.modelId,
+            baseUrl: preparedPayload.baseUrl,
           },
         },
         config: sessionConfig(taskId, workspace, model),
-        toolPolicies: toolPoliciesFor(payload.approvalMode ?? "auto"),
+        toolPolicies: toolPoliciesFor(preparedPayload.approvalMode ?? "auto"),
       })
       .then((result: StartSessionResult) => {
         this.emit({
@@ -144,7 +165,10 @@ export class ClineService {
           message: `Task ${result.sessionId.slice(0, 8)} finished.`,
           taskId,
         });
-        this.markTaskFinished(taskId, "idle");
+        this.markTaskFinished(
+          taskId,
+          result.result?.finishReason === "error" ? "failed" : "idle",
+        );
       })
       .catch((error: unknown) => {
         this.hydratedTaskIds.delete(taskId);
@@ -173,8 +197,10 @@ export class ClineService {
 
     if (!this.hydratedTaskIds.has(taskId)) {
       await this.hydrateTask(payload);
+    } else {
+      const preparedPayload = await this.withSavedCredential(payload);
+      await this.updateTaskConnection(preparedPayload);
     }
-    await this.storage.appendUserMessage(taskId, prompt);
     this.markTaskRunning(taskId);
 
     void this.core!
@@ -183,14 +209,17 @@ export class ClineService {
         prompt,
         delivery: "steer",
       })
-      .then(() => {
+      .then((result: AgentResult | undefined) => {
         this.emit({
           type: "sidecar.log",
           level: "info",
           message: `Task ${taskId.slice(0, 8)} follow-up finished.`,
           taskId,
         });
-        this.markTaskFinished(taskId, "idle");
+        this.markTaskFinished(
+          taskId,
+          result?.finishReason === "error" ? "failed" : "idle",
+        );
       })
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
@@ -208,16 +237,67 @@ export class ClineService {
   }
 
   async listTasks(): Promise<StoredTask[]> {
-    return this.storage.listTasks();
+    await this.initialize();
+    const tasks = await this.storage.listTasks();
+
+    return Promise.all(
+      tasks.map(async (task) => {
+        const taskId = task.configuration.taskId;
+        let messages: MessageWithMetadata[] = [];
+
+        try {
+          messages = await this.core!.readMessages(taskId);
+        } catch (error) {
+          console.error(
+            `Unable to read Cline messages for task ${taskId}: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+
+        const conversation: StoredConversationRecord[] =
+          projectConversationMessages(
+            messages,
+            task.configuration.updatedAt,
+          );
+
+        return {
+          configuration: task.configuration,
+          conversation: mergeConversationRecords(
+            conversation,
+            task.conversation,
+          ),
+        };
+      }),
+    );
+  }
+
+  async deleteTask(taskId: string): Promise<void> {
+    await this.initialize();
+    if (this.activeTaskIds.has(taskId)) {
+      throw new Error("Stop the running task before deleting it.");
+    }
+
+    await this.core!.delete(taskId);
+    await this.storage.deleteTask(taskId);
+    this.hydratedTaskIds.delete(taskId);
   }
 
   async saveTaskConfiguration(
     payload: SaveTaskConfigurationPayload,
   ): Promise<void> {
+    await this.credentials.initialize();
+    await this.withSavedCredential(payload);
     await this.storage.saveTaskConfiguration({
       ...payload,
       workspace: resolve(payload.workspace),
     });
+  }
+
+  async hasSavedCredential(
+    configuration: ConnectionCredentialPayload,
+  ): Promise<boolean> {
+    return this.credentials.has(configuration);
   }
 
   async abortTask(taskId?: string, reason?: string): Promise<void> {
@@ -255,6 +335,7 @@ export class ClineService {
     await this.initializePromise?.catch(() => undefined);
     await this.core?.dispose("FunCode sidecar shutdown");
     await this.storage.flush();
+    this.credentials.close();
     this.core = undefined;
     this.activeTaskIds.clear();
     this.hydratedTaskIds.clear();
@@ -313,7 +394,10 @@ export class ClineService {
       apiKey: payload.apiKey,
       baseUrl: payload.baseUrl ?? stored.configuration.baseUrl,
     };
-    const model = await resolveModelConnection(connectionPayload);
+    const preparedConnectionPayload = await this.withSavedCredential(
+      connectionPayload,
+    );
+    const model = resolveModelConnection(preparedConnectionPayload);
     const messages = await this.core!.readMessages(payload.taskId);
     if (messages.length === 0) {
       throw new Error(`Task ${payload.taskId} has no saved model conversation.`);
@@ -323,16 +407,47 @@ export class ClineService {
       interactive: true,
       initialMessages: messages,
       config: sessionConfig(payload.taskId, workspace, model),
-      toolPolicies: toolPoliciesFor(connectionPayload.approvalMode ?? "auto"),
+      toolPolicies: toolPoliciesFor(
+        preparedConnectionPayload.approvalMode ?? "auto",
+      ),
     });
     this.hydratedTaskIds.add(payload.taskId);
+  }
+
+  private async updateTaskConnection(payload: SendTaskPayload): Promise<void> {
+    const updates = {
+      providerId: payload.providerId,
+      modelId: payload.modelId,
+      apiKey: payload.apiKey,
+      baseUrl: payload.baseUrl,
+    };
+    if (Object.values(updates).every((value) => value === undefined)) {
+      return;
+    }
+
+    await this.core!.updateSessionConnection(payload.taskId, updates);
+  }
+
+  private async withSavedCredential<
+    T extends StartTaskPayload | SendTaskPayload | SaveTaskConfigurationPayload,
+  >(payload: T): Promise<T> {
+    const apiKey = await this.credentials.resolve(payload);
+    if (
+      payload.providerId?.trim().toLowerCase() === "openai-compatible" &&
+      !apiKey
+    ) {
+      throw new Error(
+        "No saved API key exists for this model connection. Enter it once to save and reuse it.",
+      );
+    }
+    return apiKey ? { ...payload, apiKey } : payload;
   }
 }
 
 function sessionConfig(
   taskId: string,
   workspace: string,
-  model: Awaited<ReturnType<typeof resolveModelConnection>>,
+  model: ResolvedModelConnection,
 ) {
   return {
     sessionId: taskId,
@@ -359,14 +474,14 @@ function titleFromPrompt(prompt: string): string {
     : firstLine;
 }
 
-function shouldPersistAgentEvent(event: CoreSessionEvent): boolean {
-  return (
-    event.type === "agent_event" ||
-    event.type === "ended" ||
-    event.type === "status" ||
-    event.type === "hook" ||
-    (event.type === "chunk" && event.payload.stream !== "agent")
-  );
+function failureNoticeFor(event: CoreSessionEvent): string | undefined {
+  if (event.type !== "agent_event" || event.payload.event.type !== "done") {
+    return undefined;
+  }
+  const { reason, text } = event.payload.event;
+  return reason === "error"
+    ? text.trim() || "The model request failed."
+    : undefined;
 }
 
 function toolPoliciesFor(mode: ApprovalMode): Record<string, ToolPolicy> {

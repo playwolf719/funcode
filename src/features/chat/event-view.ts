@@ -43,6 +43,26 @@ export function appendUserMessage(
   container.append(article);
 }
 
+export function appendAssistantMessage(
+  container: HTMLElement,
+  message: string,
+  renderKey: object = container,
+): void {
+  const state = renderStateFor(renderKey);
+  clearActivity(state);
+  state.streamingMessage = undefined;
+  state.latestAgentMessage = undefined;
+  state.currentIterationText = message;
+  state.hasAgentText = message.length > 0;
+  state.lastErrorMessage = undefined;
+  if (!message) {
+    return;
+  }
+  appendAgentText(container, message, state);
+  finalizeAgentResponse(container, state);
+  state.streamingMessage = undefined;
+}
+
 export function appendAgentEvent(
   container: HTMLElement,
   value: JsonValue,

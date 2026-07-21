@@ -1,9 +1,0 @@
-{
-  "model": {
-    "providerId": "openai-compatible",
-    "modelId": "你的模型名称",
-    "apiKey": "你的密钥",
-    "apiKeyEnv": "",
-    "baseUrl": "https://api.example.com/v1"
-  }
-}

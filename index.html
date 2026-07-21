@@ -63,7 +63,7 @@
         <div class="sidebar__footer">
           <div class="workspace-shortcut">
             <i class="ph ph-hard-drives" aria-hidden="true"></i>
-            <span id="workspace-shortcut-label">~/Projects/my-app</span>
+            <span id="workspace-shortcut-label">No workspace selected</span>
           </div>
           <div class="branch-status">
             <i class="ph ph-git-branch" aria-hidden="true"></i>
@@ -121,14 +121,6 @@
             spellcheck="true"
           ></textarea>
           <div class="composer__footer">
-            <div class="composer__tools">
-              <button type="button" aria-label="Attach files">
-                <i class="ph ph-paperclip" aria-hidden="true"></i>
-              </button>
-              <button type="button" aria-label="Improve prompt">
-                <i class="ph ph-sparkle" aria-hidden="true"></i>
-              </button>
-            </div>
             <div class="composer__actions">
               <button class="button button--quiet" id="stop-button" type="button" hidden>
                 Stop
@@ -156,45 +148,51 @@
           </button>
         </header>
 
+        <div
+          class="new-task-confirmation"
+          id="new-task-confirmation"
+          role="group"
+          aria-labelledby="new-task-confirmation-title"
+          hidden
+        >
+          <div class="new-task-confirmation__copy">
+            <strong id="new-task-confirmation-title">Create new task</strong>
+            <p>Review the configuration. It will be saved with the new task.</p>
+            <p
+              class="new-task-confirmation__error"
+              id="new-task-confirmation-error"
+              role="alert"
+              hidden
+            ></p>
+          </div>
+          <div class="new-task-confirmation__actions">
+            <button
+              class="new-task-confirmation__cancel"
+              id="cancel-new-task"
+              type="button"
+            >
+              Cancel
+            </button>
+            <button
+              class="new-task-confirmation__confirm"
+              id="confirm-new-task"
+              type="button"
+            >
+              <i class="ph ph-check" aria-hidden="true"></i>
+              Confirm &amp; create task
+            </button>
+          </div>
+        </div>
+
         <section class="form-section">
           <label class="field" for="provider">
             <span>Agent</span>
             <select id="provider">
-              <option id="default-config-option" value="">FunCode default</option>
               <option value="openai-compatible">OpenAI compatible</option>
             </select>
           </label>
-          <p class="field-note model-connection-note" id="model-connection-note">
-            Reading <code>testcline.config.json</code>…
-          </p>
 
-          <div class="config-summary" id="default-config-summary" hidden>
-            <div class="config-summary__header">
-              <span>Read-only file configuration</span>
-              <strong>Loaded</strong>
-            </div>
-            <dl>
-              <div>
-                <dt>Provider</dt>
-                <dd id="default-config-provider">—</dd>
-              </div>
-              <div>
-                <dt>Model</dt>
-                <dd id="default-config-model">—</dd>
-              </div>
-              <div>
-                <dt>Base URL</dt>
-                <dd id="default-config-base-url">—</dd>
-              </div>
-              <div>
-                <dt>Credential</dt>
-                <dd id="default-config-credential">—</dd>
-              </div>
-            </dl>
-            <p id="default-config-path"></p>
-          </div>
-
-          <div id="openai-compatible-fields" hidden>
+          <div id="openai-compatible-fields">
             <label class="field" for="model">
               <span>Model</span>
               <input id="model" type="text" placeholder="gpt-4.1" />
@@ -216,11 +214,13 @@
                 id="api-key"
                 type="password"
                 autocomplete="off"
-                placeholder="sk-…"
+                placeholder="Enter once, or reuse saved key"
               />
             </label>
           </div>
+        </section>
 
+        <section class="form-section form-section--runtime">
           <label class="field" for="approval-mode">
             <span>Mode</span>
             <select id="approval-mode">
@@ -233,13 +233,15 @@
             Built-in workspace tools run automatically. External tools ask first.
           </p>
 
-        </section>
-
-        <section class="form-section form-section--environment">
           <label class="field" for="workspace">
             <span>Environment</span>
             <span class="directory-control">
-              <input id="workspace" type="text" placeholder="/path/to/project" />
+              <input
+                id="workspace"
+                type="text"
+                placeholder="/path/to/project"
+                aria-required="true"
+              />
               <button
                 class="directory-control__button"
                 id="choose-workspace"
@@ -257,41 +259,6 @@
         </section>
 
         <div class="inspector__footer">
-          <div
-            class="new-task-confirmation"
-            id="new-task-confirmation"
-            role="group"
-            aria-labelledby="new-task-confirmation-title"
-            hidden
-          >
-            <div class="new-task-confirmation__copy">
-              <strong id="new-task-confirmation-title">Confirm new task</strong>
-              <p>Review the configuration above before opening a new chat.</p>
-              <p
-                class="new-task-confirmation__error"
-                id="new-task-confirmation-error"
-                role="alert"
-                hidden
-              ></p>
-            </div>
-            <div class="new-task-confirmation__actions">
-              <button
-                class="new-task-confirmation__cancel"
-                id="cancel-new-task"
-                type="button"
-              >
-                Cancel
-              </button>
-              <button
-                class="new-task-confirmation__confirm"
-                id="confirm-new-task"
-                type="button"
-              >
-                <i class="ph ph-check" aria-hidden="true"></i>
-                Confirm new task
-              </button>
-            </div>
-          </div>
           <div class="task-config-save" id="task-config-save">
             <button
               class="task-config-save__button"
