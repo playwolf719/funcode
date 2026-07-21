@@ -6,6 +6,8 @@ import type {
   SidecarEvent,
   StartTaskPayload,
   StoredTask,
+  WorkspaceFileEntry,
+  WorkspaceFilesResult,
 } from "@testcline/protocol";
 import { AgentClient } from "./services/agent-client";
 import {
@@ -24,6 +26,9 @@ interface TaskConfiguration {
   apiKey: string;
   approvalMode: ApprovalMode;
 }
+
+type ProjectFileMode = "text" | "pdf" | "image" | "docx" | "unsupported";
+type DocxViewMode = "preview" | "edit";
 
 type ModelConfiguration = Pick<
   TaskConfiguration,
@@ -96,6 +101,12 @@ const inspectorToggle =
   requireElement<HTMLButtonElement>("#inspector-toggle");
 const inspectorReopen =
   requireElement<HTMLButtonElement>("#inspector-reopen");
+const projectBrowserPanel =
+  requireElement<HTMLElement>(".project-browser-panel");
+const projectBrowserToggle =
+  requireElement<HTMLButtonElement>("#project-browser-toggle");
+const projectBrowserReopen =
+  requireElement<HTMLButtonElement>("#project-browser-reopen");
 const newTaskConfirmation =
   requireElement<HTMLElement>("#new-task-confirmation");
 const newTaskConfirmationError =
@@ -115,6 +126,41 @@ const taskConfigStatus =
   requireElement<HTMLElement>("#task-config-status");
 const taskConfigStatusIcon =
   requireElement<HTMLElement>("#task-config-status-icon");
+const projectBrowserPath =
+  requireElement<HTMLElement>("#project-browser-path");
+const projectFileSearch =
+  requireElement<HTMLInputElement>("#project-file-search");
+const projectTree = requireElement<HTMLElement>("#project-tree");
+const refreshProjectFilesButton =
+  requireElement<HTMLButtonElement>("#refresh-project-files");
+const projectAutoRefresh =
+  requireElement<HTMLInputElement>("#project-auto-refresh");
+const projectBrowserPanelTitle =
+  requireElement<HTMLElement>("#project-browser-panel-title");
+const projectBrowserView =
+  requireElement<HTMLElement>("#project-browser-view");
+const fileEditor = requireElement<HTMLElement>("#file-editor");
+const closeFileEditorButton =
+  requireElement<HTMLButtonElement>("#close-file-editor");
+const fileEditorName = requireElement<HTMLElement>("#file-editor-name");
+const fileEditorPath = requireElement<HTMLElement>("#file-editor-path");
+const fileEditorState = requireElement<HTMLElement>("#file-editor-state");
+const fileEditorContent =
+  requireElement<HTMLTextAreaElement>("#file-editor-content");
+const pdfPreview = requireElement<HTMLIFrameElement>("#pdf-preview");
+const imagePreview = requireElement<HTMLElement>("#image-preview");
+const imagePreviewContent =
+  requireElement<HTMLImageElement>("#image-preview-content");
+const docxEditor = requireElement<HTMLElement>("#docx-editor");
+const docxPreview = requireElement<HTMLElement>("#docx-preview");
+const docxEditorContent =
+  requireElement<HTMLTextAreaElement>("#docx-editor-content");
+const docxPreviewTab =
+  requireElement<HTMLButtonElement>("#docx-preview-tab");
+const docxEditTab = requireElement<HTMLButtonElement>("#docx-edit-tab");
+const fileEditorStatus = requireElement<HTMLElement>("#file-editor-status");
+const saveProjectFileButton =
+  requireElement<HTMLButtonElement>("#save-project-file");
 
 let apiKeyUsesSavedCredential = false;
 let credentialLookupVersion = 0;
@@ -129,6 +175,27 @@ let newTaskConfirmationPending = false;
 let configurationBeforeNewTask: TaskConfiguration | undefined;
 let lastUsedModelConfiguration: ModelConfiguration | undefined;
 let inspectorWasCollapsedBeforeNewTask = true;
+let projectBrowserWorkspace = "";
+let projectBrowserError = "";
+let projectSearchResults: WorkspaceFilesResult | undefined;
+let projectSearchTimer: number | undefined;
+let projectAutoRefreshTimer: number | undefined;
+let projectLoadVersion = 0;
+const projectDirectoryCache = new Map<string, WorkspaceFilesResult>();
+const expandedProjectDirectories = new Set<string>([""]);
+const loadingProjectPaths = new Set<string>();
+let openProjectFilePath: string | undefined;
+let savedProjectFileContent = "";
+let projectFileLoading = false;
+let projectFileSaving = false;
+let projectFileError = "";
+let projectFileSaveError = "";
+let projectFileLoadVersion = 0;
+let projectFileMode: ProjectFileMode = "text";
+let projectBinaryBytes: Uint8Array | undefined;
+let projectBinaryObjectUrl: string | undefined;
+let savedDocxText = "";
+let docxViewMode: DocxViewMode = "preview";
 transcript.replaceChildren(currentTask.content);
 renderTaskList();
 
@@ -136,7 +203,16 @@ window.addEventListener("DOMContentLoaded", () => {
   void initialize();
 });
 
-window.addEventListener("beforeunload", () => {
+window.addEventListener("beforeunload", (event) => {
+  if (hasUnsavedProjectFile()) {
+    event.preventDefault();
+  }
+  if (projectSearchTimer !== undefined) {
+    window.clearTimeout(projectSearchTimer);
+  }
+  if (projectAutoRefreshTimer !== undefined) {
+    window.clearInterval(projectAutoRefreshTimer);
+  }
   void client.disconnect();
 });
 
@@ -145,7 +221,11 @@ form.addEventListener("submit", (event) => {
   void submitTaskPrompt();
 });
 
-workspaceInput.addEventListener("input", handleConfigurationChange);
+workspaceInput.addEventListener("input", () => {
+  handleConfigurationChange();
+  syncProjectBrowserWorkspace(false);
+  scheduleProjectBrowserLoad();
+});
 providerInput.addEventListener("change", () => {
   syncProviderFields();
   handleConfigurationChange();
@@ -218,7 +298,63 @@ inspectorToggle.addEventListener("click", () => {
   setInspectorCollapsed(true);
 });
 inspectorReopen.addEventListener("click", () => {
-  setInspectorCollapsed(false);
+  setInspectorCollapsed(appShell.dataset.inspectorCollapsed !== "true");
+});
+projectBrowserToggle.addEventListener("click", () => {
+  setProjectBrowserCollapsed(true);
+});
+projectBrowserReopen.addEventListener("click", () => {
+  setProjectBrowserCollapsed(
+    appShell.dataset.projectBrowserCollapsed !== "true",
+  );
+});
+projectFileSearch.addEventListener("input", () => {
+  if (projectSearchTimer !== undefined) {
+    window.clearTimeout(projectSearchTimer);
+  }
+  projectSearchTimer = window.setTimeout(() => {
+    projectSearchTimer = undefined;
+    void refreshProjectFiles();
+  }, 260);
+});
+refreshProjectFilesButton.addEventListener("click", () => {
+  void refreshProjectFiles(true);
+});
+projectAutoRefresh.addEventListener("change", scheduleProjectAutoRefresh);
+closeFileEditorButton.addEventListener("click", () => {
+  closeProjectFileEditor();
+});
+fileEditorContent.addEventListener("input", () => {
+  projectFileSaveError = "";
+  renderProjectFileEditor();
+});
+fileEditorContent.addEventListener("keydown", (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLocaleLowerCase() === "s") {
+    event.preventDefault();
+    void saveProjectFile();
+  }
+});
+docxEditorContent.addEventListener("input", () => {
+  projectFileSaveError = "";
+  renderProjectFileEditor();
+});
+docxEditorContent.addEventListener("keydown", (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLocaleLowerCase() === "s") {
+    event.preventDefault();
+    void saveProjectFile();
+  }
+});
+docxPreviewTab.addEventListener("click", () => {
+  docxViewMode = "preview";
+  renderProjectFileEditor();
+});
+docxEditTab.addEventListener("click", () => {
+  docxViewMode = "edit";
+  renderProjectFileEditor();
+  docxEditorContent.focus();
+});
+saveProjectFileButton.addEventListener("click", () => {
+  void saveProjectFile();
 });
 
 stopButton.addEventListener("click", () => {
@@ -855,6 +991,8 @@ function switchTask(task: TaskRecord): void {
   }
 
   cancelPendingTranscriptScroll();
+  setInspectorCollapsed(true, false);
+  setProjectBrowserCollapsed(true, false);
   saveCurrentTask();
   currentTask.content.hidden = true;
   currentTask = task;
@@ -950,10 +1088,1119 @@ async function chooseWorkspace(): Promise<void> {
     if (typeof selected === "string") {
       workspaceInput.value = selected;
       handleConfigurationChange();
+      syncProjectBrowserWorkspace(true);
     }
   } catch (error) {
     showError(error);
   }
+}
+
+function scheduleProjectBrowserLoad(): void {
+  if (projectSearchTimer !== undefined) {
+    window.clearTimeout(projectSearchTimer);
+  }
+  projectSearchTimer = window.setTimeout(() => {
+    projectSearchTimer = undefined;
+    syncProjectBrowserWorkspace(true);
+  }, 360);
+}
+
+function syncProjectBrowserWorkspace(load: boolean): void {
+  const workspace = workspaceInput.value.trim();
+  const changed = workspace !== projectBrowserWorkspace;
+  if (changed) {
+    resetProjectFileEditor();
+    projectBrowserWorkspace = workspace;
+    projectBrowserError = "";
+    projectSearchResults = undefined;
+    projectLoadVersion += 1;
+    projectDirectoryCache.clear();
+    expandedProjectDirectories.clear();
+    expandedProjectDirectories.add("");
+    loadingProjectPaths.clear();
+    projectFileSearch.value = "";
+  }
+
+  projectBrowserPath.textContent = workspace
+    ? compactWorkspacePath(workspace)
+    : "尚未选择项目文件夹";
+  projectBrowserPath.title = workspace;
+  projectFileSearch.disabled = !workspace;
+  refreshProjectFilesButton.disabled = !workspace;
+  renderProjectTree();
+  scheduleProjectAutoRefresh();
+
+  if (load && workspace && !projectDirectoryCache.has("")) {
+    void refreshProjectFiles();
+  }
+}
+
+async function refreshProjectFiles(force = false): Promise<void> {
+  const workspace = projectBrowserWorkspace;
+  if (!workspace) {
+    renderProjectTree();
+    return;
+  }
+
+  const query = projectFileSearch.value.trim();
+  if (query) {
+    await loadProjectSearch(workspace, query);
+    return;
+  }
+
+  projectSearchResults = undefined;
+  const paths = force
+    ? [...expandedProjectDirectories]
+    : [""];
+  await Promise.all(paths.map((path) => loadProjectDirectory(path, true)));
+}
+
+async function loadProjectDirectory(
+  relativePath: string,
+  force = false,
+): Promise<void> {
+  if (
+    !projectBrowserWorkspace ||
+    loadingProjectPaths.has(relativePath) ||
+    (!force && projectDirectoryCache.has(relativePath))
+  ) {
+    return;
+  }
+
+  const workspace = projectBrowserWorkspace;
+  const version = projectLoadVersion;
+  loadingProjectPaths.add(relativePath);
+  projectBrowserError = "";
+  updateProjectBrowserBusyState();
+  renderProjectTree();
+
+  try {
+    const result = await requestWorkspaceFiles({ workspace, relativePath });
+    if (version !== projectLoadVersion || workspace !== projectBrowserWorkspace) {
+      return;
+    }
+    projectDirectoryCache.set(relativePath, result);
+  } catch (error) {
+    if (version === projectLoadVersion) {
+      projectBrowserError =
+        error instanceof Error ? error.message : String(error);
+    }
+  } finally {
+    if (version === projectLoadVersion) {
+      loadingProjectPaths.delete(relativePath);
+      updateProjectBrowserBusyState();
+      renderProjectTree();
+    }
+  }
+}
+
+async function loadProjectSearch(
+  workspace: string,
+  query: string,
+): Promise<void> {
+  const version = projectLoadVersion;
+  const searchKey = "__search__";
+  loadingProjectPaths.add(searchKey);
+  projectBrowserError = "";
+  projectSearchResults = undefined;
+  updateProjectBrowserBusyState();
+  renderProjectTree();
+
+  try {
+    const result = await requestWorkspaceFiles({ workspace, query });
+    if (
+      version !== projectLoadVersion ||
+      workspace !== projectBrowserWorkspace ||
+      query !== projectFileSearch.value.trim()
+    ) {
+      return;
+    }
+    projectSearchResults = result;
+  } catch (error) {
+    if (version === projectLoadVersion) {
+      projectBrowserError =
+        error instanceof Error ? error.message : String(error);
+    }
+  } finally {
+    if (version === projectLoadVersion) {
+      loadingProjectPaths.delete(searchKey);
+      updateProjectBrowserBusyState();
+      renderProjectTree();
+    }
+  }
+}
+
+async function requestWorkspaceFiles(payload: {
+  workspace: string;
+  relativePath?: string;
+  query?: string;
+}): Promise<WorkspaceFilesResult> {
+  if ("__TAURI_INTERNALS__" in window) {
+    return client.listWorkspaceFiles(payload);
+  }
+  return previewWorkspaceFiles(payload.relativePath ?? "", payload.query);
+}
+
+function previewWorkspaceFiles(
+  relativePath: string,
+  query?: string,
+): WorkspaceFilesResult {
+  const previewEntries: Record<string, WorkspaceFileEntry[]> = {
+    "": [
+      { name: "my", relativePath: "my", kind: "directory" },
+      { name: "yzmx", relativePath: "yzmx", kind: "directory" },
+      {
+        name: "01_统一认证对接接口文档V4(2).pdf",
+        relativePath: "01_统一认证对接接口文档V4(2).pdf",
+        kind: "file",
+      },
+      {
+        name: "成本会计期末复习重点.pdf",
+        relativePath: "成本会计期末复习重点.pdf",
+        kind: "file",
+      },
+      {
+        name: "产品说明.docx",
+        relativePath: "产品说明.docx",
+        kind: "file",
+      },
+      {
+        name: "界面预览.png",
+        relativePath: "界面预览.png",
+        kind: "file",
+      },
+    ],
+    my: [
+      {
+        name: "Resume - Benjamin Deng.pdf",
+        relativePath: "my/Resume - Benjamin Deng.pdf",
+        kind: "file",
+      },
+      { name: "rds.pdf", relativePath: "my/rds.pdf", kind: "file" },
+      { name: "tag.yaml", relativePath: "my/tag.yaml", kind: "file" },
+    ],
+    yzmx: [],
+  };
+
+  const normalizedQuery = query?.trim().toLocaleLowerCase();
+  if (normalizedQuery) {
+    return {
+      entries: Object.values(previewEntries)
+        .flat()
+        .filter((entry) =>
+          entry.name.toLocaleLowerCase().includes(normalizedQuery),
+        ),
+      truncated: false,
+    };
+  }
+
+  return {
+    entries: previewEntries[relativePath] ?? [],
+    truncated: false,
+  };
+}
+
+function renderProjectTree(): void {
+  if (!projectBrowserWorkspace) {
+    projectTree.replaceChildren(
+      createProjectTreeState(
+        "ph ph-folder-dashed",
+        "选择项目文件夹后即可浏览目录结构。",
+      ),
+    );
+    return;
+  }
+
+  if (projectBrowserError) {
+    const state = createProjectTreeState(
+      "ph ph-warning-circle",
+      projectBrowserError,
+    );
+    state.dataset.tone = "error";
+    projectTree.replaceChildren(state);
+    return;
+  }
+
+  const query = projectFileSearch.value.trim();
+  if (query) {
+    renderProjectSearchResults(query);
+    return;
+  }
+
+  const rootResult = projectDirectoryCache.get("");
+  if (!rootResult) {
+    projectTree.replaceChildren(
+      createProjectTreeState("ph ph-spinner-gap", "正在读取项目文件…"),
+    );
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  fragment.append(createProjectRootRow());
+  for (const entry of rootResult.entries) {
+    fragment.append(createProjectTreeEntry(entry, 1));
+  }
+  if (rootResult.truncated) {
+    fragment.append(createProjectTreeLimitMessage(1));
+  }
+  if (rootResult.entries.length === 0) {
+    fragment.append(createProjectTreeEmptyMessage(1));
+  }
+  projectTree.replaceChildren(fragment);
+}
+
+function renderProjectSearchResults(query: string): void {
+  if (!projectSearchResults) {
+    projectTree.replaceChildren(
+      createProjectTreeState("ph ph-spinner-gap", `正在搜索“${query}”…`),
+    );
+    return;
+  }
+
+  if (projectSearchResults.entries.length === 0) {
+    projectTree.replaceChildren(
+      createProjectTreeState("ph ph-magnifying-glass", "未找到匹配的文件。"),
+    );
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  for (const entry of projectSearchResults.entries) {
+    const row = document.createElement(
+      entry.kind === "file" ? "button" : "div",
+    );
+    row.className = "project-tree__row project-tree__search-result";
+    row.setAttribute("role", "treeitem");
+    row.title = entry.relativePath;
+    if (row instanceof HTMLButtonElement) {
+      row.type = "button";
+      row.addEventListener("click", () => {
+        void openProjectFile(entry.relativePath);
+      });
+    }
+
+    const icon = document.createElement("i");
+    icon.className = iconClassForProjectEntry(entry);
+    icon.setAttribute("aria-hidden", "true");
+    const copy = document.createElement("span");
+    const name = document.createElement("strong");
+    name.textContent = entry.name;
+    const path = document.createElement("small");
+    path.textContent = parentProjectPath(entry.relativePath);
+    copy.append(name, path);
+    row.append(icon, copy);
+    fragment.append(row);
+  }
+  if (projectSearchResults.truncated) {
+    fragment.append(createProjectTreeLimitMessage(0));
+  }
+  projectTree.replaceChildren(fragment);
+}
+
+function createProjectRootRow(): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "project-tree__row project-tree__row--root";
+  row.setAttribute("role", "treeitem");
+  row.setAttribute("aria-expanded", "true");
+
+  const caret = document.createElement("i");
+  caret.className = "ph ph-caret-down project-tree__caret";
+  caret.setAttribute("aria-hidden", "true");
+  const icon = document.createElement("i");
+  icon.className = "ph ph-folder-open project-tree__icon";
+  icon.setAttribute("aria-hidden", "true");
+  const label = document.createElement("strong");
+  label.textContent = projectRootName(projectBrowserWorkspace);
+  row.append(caret, icon, label);
+  return row;
+}
+
+function createProjectTreeEntry(
+  entry: WorkspaceFileEntry,
+  depth: number,
+): HTMLElement {
+  const item = document.createElement("div");
+  item.className = "project-tree__item";
+  item.style.setProperty("--tree-depth", String(depth));
+
+  if (entry.kind === "directory") {
+    const expanded = expandedProjectDirectories.has(entry.relativePath);
+    const button = document.createElement("button");
+    button.className = "project-tree__row";
+    button.type = "button";
+    button.setAttribute("role", "treeitem");
+    button.setAttribute("aria-expanded", String(expanded));
+    button.title = entry.relativePath;
+
+    const caret = document.createElement("i");
+    caret.className = expanded
+      ? "ph ph-caret-down project-tree__caret"
+      : "ph ph-caret-right project-tree__caret";
+    caret.setAttribute("aria-hidden", "true");
+    const icon = document.createElement("i");
+    icon.className = expanded
+      ? "ph ph-folder-open project-tree__icon"
+      : "ph ph-folder project-tree__icon";
+    icon.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.textContent = entry.name;
+    button.append(caret, icon, label);
+    button.addEventListener("click", () => {
+      if (expanded) {
+        expandedProjectDirectories.delete(entry.relativePath);
+        renderProjectTree();
+      } else {
+        expandedProjectDirectories.add(entry.relativePath);
+        renderProjectTree();
+        void loadProjectDirectory(entry.relativePath);
+      }
+      scheduleProjectAutoRefresh();
+    });
+    item.append(button);
+
+    if (expanded) {
+      const result = projectDirectoryCache.get(entry.relativePath);
+      if (!result) {
+        item.append(createProjectTreeLoadingMessage(depth + 1));
+      } else if (result.entries.length === 0) {
+        item.append(createProjectTreeEmptyMessage(depth + 1));
+      } else {
+        for (const child of result.entries) {
+          item.append(createProjectTreeEntry(child, depth + 1));
+        }
+        if (result.truncated) {
+          item.append(createProjectTreeLimitMessage(depth + 1));
+        }
+      }
+    }
+    return item;
+  }
+
+  const row = document.createElement("button");
+  row.className = "project-tree__row project-tree__row--file";
+  row.type = "button";
+  row.setAttribute("role", "treeitem");
+  row.title = entry.relativePath;
+  const spacer = document.createElement("span");
+  spacer.className = "project-tree__caret";
+  const icon = document.createElement("i");
+  icon.className = iconClassForProjectEntry(entry);
+  icon.setAttribute("aria-hidden", "true");
+  const label = document.createElement("span");
+  label.textContent = entry.name;
+  row.append(spacer, icon, label);
+  row.addEventListener("click", () => {
+    void openProjectFile(entry.relativePath);
+  });
+  item.append(row);
+  return item;
+}
+
+async function openProjectFile(relativePath: string): Promise<void> {
+  if (
+    openProjectFilePath !== relativePath &&
+    !confirmDiscardProjectFileChanges()
+  ) {
+    return;
+  }
+
+  const workspace = projectBrowserWorkspace;
+  if (!workspace) {
+    return;
+  }
+
+  const version = ++projectFileLoadVersion;
+  releaseProjectBinaryPreview();
+  openProjectFilePath = relativePath;
+  projectFileMode = projectFileModeForPath(relativePath);
+  projectBinaryBytes = undefined;
+  savedProjectFileContent = "";
+  savedDocxText = "";
+  fileEditorContent.value = "";
+  docxEditorContent.value = "";
+  docxPreview.replaceChildren();
+  docxViewMode = "preview";
+  projectFileLoading = true;
+  projectFileSaving = false;
+  projectFileError = "";
+  projectFileSaveError = "";
+  setProjectFileEditorOpen(true);
+  renderProjectFileEditor();
+
+  try {
+    if (projectFileMode === "unsupported") {
+      throw new Error("暂不支持旧版 .doc 文件，请先转换为 .docx。");
+    } else if (projectFileMode === "text") {
+      const result = await requestWorkspaceFile(workspace, relativePath);
+      if (
+        version !== projectFileLoadVersion ||
+        workspace !== projectBrowserWorkspace
+      ) {
+        return;
+      }
+      savedProjectFileContent = result.content;
+      fileEditorContent.value = result.content;
+    } else {
+      const result = await requestWorkspaceFileBinary(workspace, relativePath);
+      const bytes = base64ToBytes(result.contentBase64);
+      const docxDocument =
+        projectFileMode === "docx" ? await loadDocxDocument(bytes) : undefined;
+      if (
+        version !== projectFileLoadVersion ||
+        workspace !== projectBrowserWorkspace
+      ) {
+        return;
+      }
+      projectBinaryBytes = bytes;
+      if (projectFileMode === "pdf" || projectFileMode === "image") {
+        projectBinaryObjectUrl = URL.createObjectURL(
+          new Blob([bytes], { type: result.mimeType || "application/pdf" }),
+        );
+        if (projectFileMode === "pdf") {
+          pdfPreview.src = projectBinaryObjectUrl;
+        } else {
+          imagePreviewContent.src = projectBinaryObjectUrl;
+          imagePreviewContent.alt = `${relativePath} 预览`;
+        }
+      } else if (docxDocument) {
+        savedDocxText = docxDocument.text;
+        docxEditorContent.value = docxDocument.text;
+        setDocxPreviewHtml(docxDocument.html);
+      }
+    }
+  } catch (error) {
+    if (version === projectFileLoadVersion) {
+      projectFileError = error instanceof Error ? error.message : String(error);
+    }
+  } finally {
+    if (version === projectFileLoadVersion) {
+      projectFileLoading = false;
+      renderProjectFileEditor();
+      if (!projectFileError && projectFileMode === "text") {
+        fileEditorContent.focus();
+      }
+    }
+  }
+}
+
+async function requestWorkspaceFileBinary(
+  workspace: string,
+  relativePath: string,
+): Promise<{ contentBase64: string; mimeType: string }> {
+  if ("__TAURI_INTERNALS__" in window) {
+    return client.readWorkspaceFileBinary({ workspace, relativePath });
+  }
+  if (projectFileMode === "pdf") {
+    return {
+      contentBase64: createPreviewPdfBase64(),
+      mimeType: "application/pdf",
+    };
+  }
+  if (projectFileMode === "docx") {
+    return {
+      contentBase64: await createPreviewDocxBase64(),
+      mimeType:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    };
+  }
+  if (projectFileMode === "image") {
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760">' +
+      '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#eef0ff"/><stop offset="1" stop-color="#dfe7ff"/></linearGradient></defs>' +
+      '<rect width="1200" height="760" rx="32" fill="url(#g)"/><circle cx="320" cy="300" r="120" fill="#4058e8" opacity=".82"/>' +
+      '<path d="M120 650 430 390l190 150 170-210 290 320Z" fill="#243565" opacity=".78"/>' +
+      '<text x="600" y="130" text-anchor="middle" font-family="sans-serif" font-size="44" fill="#25345a">FunCode Image Preview</text></svg>';
+    return {
+      contentBase64: window.btoa(svg),
+      mimeType: "image/svg+xml",
+    };
+  }
+  throw new Error("此文件暂不支持二进制预览。");
+}
+
+async function requestWorkspaceFile(
+  workspace: string,
+  relativePath: string,
+): Promise<{ relativePath: string; content: string }> {
+  if ("__TAURI_INTERNALS__" in window) {
+    return client.readWorkspaceFile({ workspace, relativePath });
+  }
+  return {
+    relativePath,
+    content: previewWorkspaceFileContent(relativePath),
+  };
+}
+
+function previewWorkspaceFileContent(relativePath: string): string {
+  const extension = relativePath.split(".").pop()?.toLocaleLowerCase();
+  if (["pdf", "png", "jpg", "jpeg", "gif", "webp", "zip"].includes(extension ?? "")) {
+    throw new Error("此文件不是可编辑的 UTF-8 文本文件。");
+  }
+  return `# ${relativePath}\n\n在桌面应用中，这里会显示文件的真实内容。\n`;
+}
+
+function projectFileModeForPath(relativePath: string): ProjectFileMode {
+  const extension = relativePath.split(".").pop()?.toLocaleLowerCase();
+  if (extension === "pdf") {
+    return "pdf";
+  }
+  if (extension === "docx") {
+    return "docx";
+  }
+  if (
+    ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"].includes(
+      extension ?? "",
+    )
+  ) {
+    return "image";
+  }
+  if (extension === "doc") {
+    return "unsupported";
+  }
+  return "text";
+}
+
+function createPreviewPdfBase64(): string {
+  const stream = "BT /F1 22 Tf 72 740 Td (FunCode PDF Preview) Tj ET";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = [0];
+  objects.forEach((object, index) => {
+    offsets.push(pdf.length);
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const xrefOffset = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n`;
+  pdf += "0000000000 65535 f \n";
+  for (const offset of offsets.slice(1)) {
+    pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n`;
+  pdf += `startxref\n${xrefOffset}\n%%EOF`;
+  return window.btoa(pdf);
+}
+
+async function createPreviewDocxBase64(): Promise<string> {
+  const { default: PizZip } = await import("pizzip");
+  const zip = new PizZip();
+  zip.file(
+    "[Content_Types].xml",
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+      "</Types>",
+  );
+  zip.file(
+    "_rels/.rels",
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+      "</Relationships>",
+  );
+  zip.file(
+    "word/document.xml",
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      `<w:document xmlns:w="${WORDPROCESSINGML_NAMESPACE}"><w:body>` +
+      '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>FunCode DOCX Preview</w:t></w:r></w:p>' +
+      '<w:p><w:r><w:t>Switch to Edit Text to update these paragraphs.</w:t></w:r></w:p>' +
+      '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>' +
+      "</w:body></w:document>",
+  );
+  return zip.generate({ type: "base64", compression: "DEFLATE" });
+}
+
+async function saveProjectFile(): Promise<void> {
+  const workspace = projectBrowserWorkspace;
+  const relativePath = openProjectFilePath;
+  if (
+    !workspace ||
+    !relativePath ||
+    projectFileLoading ||
+    projectFileSaving ||
+    projectFileError ||
+    !hasUnsavedProjectFile()
+  ) {
+    return;
+  }
+
+  projectFileSaving = true;
+  projectFileSaveError = "";
+  renderProjectFileEditor();
+  try {
+    if (projectFileMode === "docx") {
+      if (!projectBinaryBytes) {
+        throw new Error("DOCX 文件尚未加载完成。");
+      }
+      const content = docxEditorContent.value;
+      const updatedBytes = await updateDocxParagraphText(
+        projectBinaryBytes,
+        content,
+      );
+      if ("__TAURI_INTERNALS__" in window) {
+        await client.writeWorkspaceFileBinary({
+          workspace,
+          relativePath,
+          contentBase64: bytesToBase64(updatedBytes),
+        });
+      }
+      if (
+        workspace !== projectBrowserWorkspace ||
+        relativePath !== openProjectFilePath
+      ) {
+        return;
+      }
+      projectBinaryBytes = updatedBytes;
+      savedDocxText = content;
+      try {
+        const updatedDocument = await loadDocxDocument(updatedBytes);
+        setDocxPreviewHtml(updatedDocument.html);
+      } catch (error) {
+        projectFileSaveError = `文件已保存，但预览更新失败：${
+          error instanceof Error ? error.message : String(error)
+        }`;
+      }
+    } else {
+      const content = fileEditorContent.value;
+      if ("__TAURI_INTERNALS__" in window) {
+        await client.writeWorkspaceFile({ workspace, relativePath, content });
+      }
+      if (
+        workspace !== projectBrowserWorkspace ||
+        relativePath !== openProjectFilePath
+      ) {
+        return;
+      }
+      savedProjectFileContent = content;
+    }
+  } catch (error) {
+    projectFileSaveError = `保存失败：${
+      error instanceof Error ? error.message : String(error)
+    }`;
+  } finally {
+    projectFileSaving = false;
+    renderProjectFileEditor();
+    if (!projectFileSaveError) {
+      fileEditorContent.focus();
+    }
+  }
+}
+
+function closeProjectFileEditor(): void {
+  if (!confirmDiscardProjectFileChanges()) {
+    return;
+  }
+  resetProjectFileEditor();
+  projectFileSearch.focus();
+}
+
+function resetProjectFileEditor(): void {
+  projectFileLoadVersion += 1;
+  releaseProjectBinaryPreview();
+  openProjectFilePath = undefined;
+  projectFileMode = "text";
+  projectBinaryBytes = undefined;
+  savedProjectFileContent = "";
+  savedDocxText = "";
+  fileEditorContent.value = "";
+  docxEditorContent.value = "";
+  docxPreview.replaceChildren();
+  docxViewMode = "preview";
+  projectFileLoading = false;
+  projectFileSaving = false;
+  projectFileError = "";
+  projectFileSaveError = "";
+  setProjectFileEditorOpen(false);
+}
+
+function setProjectFileEditorOpen(open: boolean): void {
+  projectBrowserView.hidden = open;
+  fileEditor.hidden = !open;
+  projectBrowserPanel.dataset.editorOpen = String(open);
+  projectBrowserPanelTitle.textContent = open ? "编辑文件" : "项目文件";
+}
+
+function renderProjectFileEditor(): void {
+  const relativePath = openProjectFilePath ?? "";
+  const name = relativePath.split("/").pop() || "未选择文件";
+  const dirty = hasUnsavedProjectFile();
+  fileEditorName.textContent = dirty ? `${name} •` : name;
+  fileEditorPath.textContent = parentProjectPath(relativePath);
+  fileEditorPath.title = relativePath;
+
+  const contentUnavailable = projectFileLoading || Boolean(projectFileError);
+  fileEditorContent.disabled = contentUnavailable || projectFileSaving;
+  fileEditorContent.hidden = contentUnavailable || projectFileMode !== "text";
+  pdfPreview.hidden = contentUnavailable || projectFileMode !== "pdf";
+  imagePreview.hidden = contentUnavailable || projectFileMode !== "image";
+  docxEditor.hidden = contentUnavailable || projectFileMode !== "docx";
+  docxEditorContent.disabled = contentUnavailable || projectFileSaving;
+  docxPreviewTab.disabled = contentUnavailable || projectFileSaving;
+  docxEditTab.disabled = contentUnavailable || projectFileSaving;
+  docxPreviewTab.setAttribute(
+    "aria-selected",
+    String(docxViewMode === "preview"),
+  );
+  docxEditTab.setAttribute(
+    "aria-selected",
+    String(docxViewMode === "edit"),
+  );
+  docxPreview.hidden = docxViewMode !== "preview";
+  docxEditorContent.hidden = docxViewMode !== "edit";
+  fileEditorState.hidden = !projectFileLoading && !projectFileError;
+  if (projectFileLoading) {
+    fileEditorState.innerHTML = '<i class="ph ph-spinner-gap" aria-hidden="true"></i><span>正在读取文件…</span>';
+  } else if (projectFileError) {
+    fileEditorState.replaceChildren();
+    const icon = document.createElement("i");
+    icon.className = "ph ph-warning-circle";
+    icon.setAttribute("aria-hidden", "true");
+    const message = document.createElement("span");
+    message.textContent = projectFileError;
+    fileEditorState.append(icon, message);
+  }
+
+  saveProjectFileButton.disabled =
+    projectFileMode === "pdf" ||
+    projectFileMode === "image" ||
+    !dirty ||
+    projectFileLoading ||
+    projectFileSaving ||
+    Boolean(projectFileError);
+  closeFileEditorButton.disabled = projectFileSaving;
+  saveProjectFileButton.classList.toggle("is-saving", projectFileSaving);
+  fileEditorStatus.textContent = projectFileSaving
+    ? "正在保存…"
+    : projectFileError
+      ? "无法编辑"
+      : projectFileSaveError
+        ? projectFileSaveError
+        : projectFileMode === "pdf"
+          ? "PDF 预览模式"
+          : projectFileMode === "image"
+            ? "图片预览模式"
+          : dirty
+            ? "有未保存的更改"
+            : "已保存";
+}
+
+function hasUnsavedProjectFile(): boolean {
+  return (
+    Boolean(openProjectFilePath) &&
+    !projectFileLoading &&
+    !projectFileError &&
+    (projectFileMode === "docx"
+      ? docxEditorContent.value !== savedDocxText
+      : projectFileMode === "text" &&
+        fileEditorContent.value !== savedProjectFileContent)
+  );
+}
+
+function confirmDiscardProjectFileChanges(): boolean {
+  return (
+    !hasUnsavedProjectFile() ||
+    window.confirm("当前文件有未保存的更改，确定要放弃吗？")
+  );
+}
+
+const WORDPROCESSINGML_NAMESPACE =
+  "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace";
+
+async function loadDocxDocument(
+  bytes: Uint8Array,
+): Promise<{ text: string; html: string }> {
+  const [{ default: PizZip }, { default: mammoth }] = await Promise.all([
+    import("pizzip"),
+    import("mammoth"),
+  ]);
+  const zip = new PizZip(bytes);
+  const documentFile = zip.file("word/document.xml");
+  if (!documentFile) {
+    throw new Error("DOCX 文件缺少 word/document.xml，无法打开。");
+  }
+  const text = extractDocxParagraphText(documentFile.asText());
+  const buffer = bytes.slice().buffer as ArrayBuffer;
+  const result = await mammoth.convertToHtml(
+    { arrayBuffer: buffer },
+    { convertImage: mammoth.images.dataUri },
+  );
+  return { text, html: result.value };
+}
+
+function extractDocxParagraphText(xml: string): string {
+  const documentXml = parseDocxXml(xml);
+  return editableDocxParagraphs(documentXml)
+    .map((paragraph) =>
+      Array.from(
+        paragraph.getElementsByTagNameNS(WORDPROCESSINGML_NAMESPACE, "t"),
+      )
+        .map((node) => node.textContent ?? "")
+        .join(""),
+    )
+    .join("\n");
+}
+
+async function updateDocxParagraphText(
+  sourceBytes: Uint8Array,
+  content: string,
+): Promise<Uint8Array> {
+  const { default: PizZip } = await import("pizzip");
+  const zip = new PizZip(sourceBytes);
+  const documentFile = zip.file("word/document.xml");
+  if (!documentFile) {
+    throw new Error("DOCX 文件缺少 word/document.xml，无法保存。");
+  }
+
+  const documentXml = parseDocxXml(documentFile.asText());
+  const paragraphs = editableDocxParagraphs(documentXml);
+  const lines = content.replace(/\r\n?/g, "\n").split("\n");
+  const existingLineCount = paragraphs.length;
+
+  for (let index = 0; index < existingLineCount; index += 1) {
+    setDocxParagraphText(paragraphs[index], lines[index] ?? "");
+  }
+
+  if (lines.length > existingLineCount) {
+    const body = documentXml.getElementsByTagNameNS(
+      WORDPROCESSINGML_NAMESPACE,
+      "body",
+    )[0];
+    if (!body) {
+      throw new Error("DOCX 文件缺少正文结构，无法新增段落。");
+    }
+    const sectionProperties = Array.from(body.childNodes).find(
+      (node) => node instanceof Element && node.localName === "sectPr",
+    );
+    for (const line of lines.slice(existingLineCount)) {
+      const paragraph = documentXml.createElementNS(
+        WORDPROCESSINGML_NAMESPACE,
+        "w:p",
+      );
+      const run = documentXml.createElementNS(
+        WORDPROCESSINGML_NAMESPACE,
+        "w:r",
+      );
+      const textNode = documentXml.createElementNS(
+        WORDPROCESSINGML_NAMESPACE,
+        "w:t",
+      );
+      setDocxTextNode(textNode, line);
+      run.append(textNode);
+      paragraph.append(run);
+      body.insertBefore(paragraph, sectionProperties ?? null);
+    }
+  }
+
+  zip.file(
+    "word/document.xml",
+    new XMLSerializer().serializeToString(documentXml),
+  );
+  return zip.generate({ type: "uint8array", compression: "DEFLATE" });
+}
+
+function parseDocxXml(xml: string): XMLDocument {
+  const documentXml = new DOMParser().parseFromString(xml, "application/xml");
+  if (documentXml.getElementsByTagName("parsererror").length > 0) {
+    throw new Error("DOCX 正文 XML 已损坏，无法编辑。");
+  }
+  return documentXml;
+}
+
+function editableDocxParagraphs(documentXml: XMLDocument): Element[] {
+  return Array.from(
+    documentXml.getElementsByTagNameNS(WORDPROCESSINGML_NAMESPACE, "p"),
+  ).filter(
+    (paragraph) =>
+      paragraph.getElementsByTagNameNS(WORDPROCESSINGML_NAMESPACE, "t")
+        .length > 0,
+  );
+}
+
+function setDocxParagraphText(paragraph: Element, value: string): void {
+  const textNodes = Array.from(
+    paragraph.getElementsByTagNameNS(WORDPROCESSINGML_NAMESPACE, "t"),
+  );
+  if (textNodes.length === 0) {
+    return;
+  }
+  setDocxTextNode(textNodes[0], value);
+  for (const textNode of textNodes.slice(1)) {
+    setDocxTextNode(textNode, "");
+  }
+}
+
+function setDocxTextNode(textNode: Element, value: string): void {
+  textNode.textContent = value;
+  if (/^\s|\s$/.test(value)) {
+    textNode.setAttributeNS(XML_NAMESPACE, "xml:space", "preserve");
+  } else {
+    textNode.removeAttributeNS(XML_NAMESPACE, "space");
+  }
+}
+
+function setDocxPreviewHtml(html: string): void {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  template.content
+    .querySelectorAll("script, style, iframe, object, embed, form, input, button")
+    .forEach((element) => element.remove());
+  template.content.querySelectorAll("*").forEach((element) => {
+    for (const attribute of Array.from(element.attributes)) {
+      const name = attribute.name.toLocaleLowerCase();
+      if (name.startsWith("on") || name === "style") {
+        element.removeAttribute(attribute.name);
+      }
+    }
+    if (element instanceof HTMLAnchorElement) {
+      const href = element.getAttribute("href") ?? "";
+      if (!/^(https?:|mailto:)/i.test(href)) {
+        element.removeAttribute("href");
+      } else {
+        element.target = "_blank";
+        element.rel = "noreferrer noopener";
+      }
+    }
+    if (element instanceof HTMLImageElement) {
+      const source = element.getAttribute("src") ?? "";
+      if (!source.startsWith("data:image/")) {
+        element.removeAttribute("src");
+      }
+    }
+  });
+  const article = document.createElement("article");
+  article.append(template.content.cloneNode(true));
+  docxPreview.replaceChildren(article);
+}
+
+function base64ToBytes(value: string): Uint8Array {
+  const binary = window.atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 32_768;
+  for (let index = 0; index < bytes.length; index += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+  }
+  return window.btoa(binary);
+}
+
+function releaseProjectBinaryPreview(): void {
+  if (projectBinaryObjectUrl) {
+    URL.revokeObjectURL(projectBinaryObjectUrl);
+    projectBinaryObjectUrl = undefined;
+  }
+  pdfPreview.removeAttribute("src");
+  imagePreviewContent.removeAttribute("src");
+  imagePreviewContent.alt = "";
+}
+
+function createProjectTreeState(iconClass: string, message: string): HTMLElement {
+  const state = document.createElement("div");
+  state.className = "project-tree__state";
+  const icon = document.createElement("i");
+  icon.className = iconClass;
+  icon.setAttribute("aria-hidden", "true");
+  const copy = document.createElement("span");
+  copy.textContent = message;
+  state.append(icon, copy);
+  return state;
+}
+
+function createProjectTreeLoadingMessage(depth: number): HTMLElement {
+  const message = createProjectTreeState("ph ph-spinner-gap", "正在读取…");
+  message.classList.add("project-tree__nested-message");
+  message.style.setProperty("--tree-depth", String(depth));
+  return message;
+}
+
+function createProjectTreeEmptyMessage(depth: number): HTMLElement {
+  const message = document.createElement("p");
+  message.className = "project-tree__nested-message";
+  message.style.setProperty("--tree-depth", String(depth));
+  message.textContent = "空文件夹";
+  return message;
+}
+
+function createProjectTreeLimitMessage(depth: number): HTMLElement {
+  const message = document.createElement("p");
+  message.className = "project-tree__nested-message";
+  message.style.setProperty("--tree-depth", String(depth));
+  message.textContent = "结果较多，仅显示部分内容";
+  return message;
+}
+
+function iconClassForProjectEntry(entry: WorkspaceFileEntry): string {
+  if (entry.kind === "directory") {
+    return "ph ph-folder project-tree__icon";
+  }
+  const extension = entry.name.split(".").pop()?.toLocaleLowerCase() ?? "";
+  if (extension === "pdf") {
+    return "ph ph-file-pdf project-tree__icon";
+  }
+  if (["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(extension)) {
+    return "ph ph-file-image project-tree__icon";
+  }
+  if (["zip", "tar", "gz", "rar", "7z"].includes(extension)) {
+    return "ph ph-file-zip project-tree__icon";
+  }
+  if (
+    ["js", "jsx", "ts", "tsx", "css", "html", "rs", "py", "go"].includes(
+      extension,
+    )
+  ) {
+    return "ph ph-file-code project-tree__icon";
+  }
+  if (["md", "txt", "yaml", "yml", "json", "toml", "docx"].includes(extension)) {
+    return "ph ph-file-text project-tree__icon";
+  }
+  return "ph ph-file project-tree__icon";
+}
+
+function updateProjectBrowserBusyState(): void {
+  const busy = loadingProjectPaths.size > 0;
+  projectTree.setAttribute("aria-busy", String(busy));
+  refreshProjectFilesButton.classList.toggle("is-refreshing", busy);
+  refreshProjectFilesButton.disabled = !projectBrowserWorkspace || busy;
+}
+
+function scheduleProjectAutoRefresh(): void {
+  if (projectAutoRefreshTimer !== undefined) {
+    window.clearInterval(projectAutoRefreshTimer);
+    projectAutoRefreshTimer = undefined;
+  }
+  if (!projectAutoRefresh.checked || !projectBrowserWorkspace) {
+    return;
+  }
+  projectAutoRefreshTimer = window.setInterval(() => {
+    if (projectBrowserPanel.getAttribute("aria-hidden") === "false") {
+      void refreshProjectFiles(true);
+    }
+  }, 10_000);
+}
+
+function projectRootName(path: string): string {
+  const normalized = path.replace(/[\\/]+$/, "");
+  return normalized.split(/[\\/]/).pop() || normalized;
+}
+
+function parentProjectPath(path: string): string {
+  const parts = path.split("/");
+  parts.pop();
+  return parts.join("/") || "项目根目录";
 }
 
 function syncApprovalModeNote(): void {
@@ -970,7 +2217,13 @@ function setStatus(label: string): void {
   activityLabel.textContent = label;
 }
 
-function setInspectorCollapsed(collapsed: boolean): void {
+function setInspectorCollapsed(
+  collapsed: boolean,
+  transferFocus = true,
+): void {
+  if (!collapsed && appShell.dataset.projectBrowserCollapsed !== "true") {
+    setProjectBrowserCollapsed(true, false);
+  }
   if (collapsed) {
     appShell.dataset.inspectorCollapsed = "true";
   } else {
@@ -978,12 +2231,47 @@ function setInspectorCollapsed(collapsed: boolean): void {
   }
   inspectorPanel.toggleAttribute("inert", collapsed);
   inspectorPanel.setAttribute("aria-hidden", String(collapsed));
-  inspectorReopen.hidden = !collapsed;
-  if (collapsed) {
-    inspectorReopen.focus();
-  } else {
-    inspectorToggle.focus();
+  inspectorReopen.hidden = false;
+  inspectorReopen.dataset.active = String(!collapsed);
+  inspectorReopen.setAttribute("aria-expanded", String(!collapsed));
+  if (transferFocus) {
+    if (collapsed) {
+      inspectorReopen.focus();
+    } else {
+      inspectorToggle.focus();
+    }
   }
+  scheduleProjectAutoRefresh();
+}
+
+function setProjectBrowserCollapsed(
+  collapsed: boolean,
+  transferFocus = true,
+): void {
+  if (!collapsed && appShell.dataset.inspectorCollapsed !== "true") {
+    setInspectorCollapsed(true, false);
+  }
+  if (collapsed) {
+    appShell.dataset.projectBrowserCollapsed = "true";
+  } else {
+    delete appShell.dataset.projectBrowserCollapsed;
+  }
+  projectBrowserPanel.toggleAttribute("inert", collapsed);
+  projectBrowserPanel.setAttribute("aria-hidden", String(collapsed));
+  projectBrowserReopen.hidden = false;
+  projectBrowserReopen.dataset.active = String(!collapsed);
+  projectBrowserReopen.setAttribute("aria-expanded", String(!collapsed));
+  if (transferFocus) {
+    if (collapsed) {
+      projectBrowserReopen.focus();
+    } else {
+      projectBrowserToggle.focus();
+    }
+  }
+  if (!collapsed) {
+    syncProjectBrowserWorkspace(true);
+  }
+  scheduleProjectAutoRefresh();
 }
 
 function showError(error: unknown, task: TaskRecord = currentTask): void {
@@ -1093,6 +2381,7 @@ function applyTaskConfiguration(configuration: TaskConfiguration): void {
   setApiKeySavedState(false);
   approvalModeInput.value = configuration.approvalMode;
   syncWorkspaceShortcut(configuration.workspace);
+  syncProjectBrowserWorkspace(true);
   syncProviderFields();
   syncApprovalModeNote();
   void refreshSavedCredentialState();

@@ -96,6 +96,7 @@ Host commands include:
 - `task.delete`
 - `task.list`
 - `task.config.save`
+- `workspace.files.list`
 - `task.abort`
 - `approval.resolve`
 

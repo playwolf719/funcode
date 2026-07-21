@@ -87,6 +87,7 @@ Host 命令包括：
 - `task.delete`
 - `task.list`
 - `task.config.save`
+- `workspace.files.list`
 - `task.abort`
 - `approval.resolve`
 
@@ -131,5 +132,3 @@ API Key 会按模型连接以明文形式存储在 Cline 的 `db/sessions.db` �
 - 每个任务可独立选择 Ask first、Auto 或 Full access 审批模式。
 
 若用于生产环境，还应补充原生工作区选择、工作区路径规范化、签名发布二进制文件以及各平台 CI。
-
-hi

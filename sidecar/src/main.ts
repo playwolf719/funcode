@@ -3,6 +3,13 @@ import { PROTOCOL_VERSION, isHostCommand } from "@testcline/protocol";
 import type { HostCommand, JsonValue, SidecarEvent } from "@testcline/protocol";
 import { ClineService } from "./cline/core.js";
 import {
+  listWorkspaceFiles,
+  readWorkspaceFile,
+  readWorkspaceFileBinary,
+  writeWorkspaceFile,
+  writeWorkspaceFileBinary,
+} from "./workspace-files.js";
+import {
   filterKnownAiSdkWarnings,
   redirectConsoleToStderr,
   sendEvent,
@@ -120,6 +127,18 @@ async function dispatch(command: HostCommand): Promise<JsonValue | undefined> {
       return undefined;
     case "connection.credential.available":
       return service.hasSavedCredential(command.payload);
+    case "workspace.files.list":
+      return toJsonValue(await listWorkspaceFiles(command.payload));
+    case "workspace.file.read":
+      return toJsonValue(await readWorkspaceFile(command.payload));
+    case "workspace.file.write":
+      await writeWorkspaceFile(command.payload);
+      return undefined;
+    case "workspace.file.binary.read":
+      return toJsonValue(await readWorkspaceFileBinary(command.payload));
+    case "workspace.file.binary.write":
+      await writeWorkspaceFileBinary(command.payload);
+      return undefined;
     case "task.abort":
       await service.abortTask(command.payload.taskId, command.payload.reason);
       return undefined;

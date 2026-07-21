@@ -9,6 +9,9 @@ import type {
   SidecarEvent,
   StartTaskPayload,
   StoredTask,
+  WorkspaceFileBinaryResult,
+  WorkspaceFileReadResult,
+  WorkspaceFilesResult,
 } from "@testcline/protocol";
 
 interface PendingCommand {
@@ -115,6 +118,76 @@ export class AgentClient {
     }).then((value) => value === true);
   }
 
+  async listWorkspaceFiles(payload: {
+    workspace: string;
+    relativePath?: string;
+    query?: string;
+  }): Promise<WorkspaceFilesResult> {
+    const value = await this.sendCommand({
+      id: crypto.randomUUID(),
+      type: "workspace.files.list",
+      payload,
+    });
+    if (!isWorkspaceFilesResult(value)) {
+      throw new Error("Sidecar returned an invalid workspace file list.");
+    }
+    return value as unknown as WorkspaceFilesResult;
+  }
+
+  async readWorkspaceFile(payload: {
+    workspace: string;
+    relativePath: string;
+  }): Promise<WorkspaceFileReadResult> {
+    const value = await this.sendCommand({
+      id: crypto.randomUUID(),
+      type: "workspace.file.read",
+      payload,
+    });
+    if (!isWorkspaceFileReadResult(value)) {
+      throw new Error("Sidecar returned invalid workspace file content.");
+    }
+    return value as unknown as WorkspaceFileReadResult;
+  }
+
+  writeWorkspaceFile(payload: {
+    workspace: string;
+    relativePath: string;
+    content: string;
+  }): Promise<JsonValue | undefined> {
+    return this.sendCommand({
+      id: crypto.randomUUID(),
+      type: "workspace.file.write",
+      payload,
+    });
+  }
+
+  async readWorkspaceFileBinary(payload: {
+    workspace: string;
+    relativePath: string;
+  }): Promise<WorkspaceFileBinaryResult> {
+    const value = await this.sendCommand({
+      id: crypto.randomUUID(),
+      type: "workspace.file.binary.read",
+      payload,
+    });
+    if (!isWorkspaceFileBinaryResult(value)) {
+      throw new Error("Sidecar returned invalid binary file content.");
+    }
+    return value as unknown as WorkspaceFileBinaryResult;
+  }
+
+  writeWorkspaceFileBinary(payload: {
+    workspace: string;
+    relativePath: string;
+    contentBase64: string;
+  }): Promise<JsonValue | undefined> {
+    return this.sendCommand({
+      id: crypto.randomUUID(),
+      type: "workspace.file.binary.write",
+      payload,
+    });
+  }
+
   abortTask(taskId: string): Promise<JsonValue | undefined> {
     return this.sendCommand({
       id: crypto.randomUUID(),
@@ -183,4 +256,46 @@ export class AgentClient {
 
 function isRecord(value: JsonValue | undefined): value is Record<string, JsonValue> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isWorkspaceFilesResult(
+  value: JsonValue | undefined,
+): boolean {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.entries) &&
+    typeof value.truncated === "boolean" &&
+    value.entries.every(isWorkspaceFileEntry)
+  );
+}
+
+function isWorkspaceFileEntry(value: JsonValue): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    typeof value.relativePath === "string" &&
+    (value.kind === "directory" || value.kind === "file")
+  );
+}
+
+function isWorkspaceFileReadResult(
+  value: JsonValue | undefined,
+): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.relativePath === "string" &&
+    typeof value.content === "string"
+  );
+}
+
+function isWorkspaceFileBinaryResult(
+  value: JsonValue | undefined,
+): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.relativePath === "string" &&
+    typeof value.contentBase64 === "string" &&
+    typeof value.mimeType === "string" &&
+    typeof value.size === "number"
+  );
 }

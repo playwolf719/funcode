@@ -1,4 +1,4 @@
-export const PROTOCOL_VERSION = 11;
+export const PROTOCOL_VERSION = 14;
 
 export type JsonValue =
   | null
@@ -46,6 +46,48 @@ export interface ConnectionCredentialPayload {
   providerId: string;
   modelId: string;
   baseUrl: string;
+}
+
+export interface WorkspaceFilesPayload {
+  workspace: string;
+  relativePath?: string;
+  query?: string;
+}
+
+export interface WorkspaceFileEntry {
+  name: string;
+  relativePath: string;
+  kind: "directory" | "file";
+}
+
+export interface WorkspaceFilesResult {
+  entries: WorkspaceFileEntry[];
+  truncated: boolean;
+}
+
+export interface WorkspaceFileReadPayload {
+  workspace: string;
+  relativePath: string;
+}
+
+export interface WorkspaceFileReadResult {
+  relativePath: string;
+  content: string;
+}
+
+export interface WorkspaceFileWritePayload extends WorkspaceFileReadPayload {
+  content: string;
+}
+
+export interface WorkspaceFileBinaryResult {
+  relativePath: string;
+  contentBase64: string;
+  mimeType: string;
+  size: number;
+}
+
+export interface WorkspaceFileBinaryWritePayload extends WorkspaceFileReadPayload {
+  contentBase64: string;
 }
 
 export interface StoredTaskConfiguration {
@@ -124,6 +166,31 @@ export type HostCommand =
       id: string;
       type: "connection.credential.available";
       payload: ConnectionCredentialPayload;
+    }
+  | {
+      id: string;
+      type: "workspace.files.list";
+      payload: WorkspaceFilesPayload;
+    }
+  | {
+      id: string;
+      type: "workspace.file.read";
+      payload: WorkspaceFileReadPayload;
+    }
+  | {
+      id: string;
+      type: "workspace.file.write";
+      payload: WorkspaceFileWritePayload;
+    }
+  | {
+      id: string;
+      type: "workspace.file.binary.read";
+      payload: WorkspaceFileReadPayload;
+    }
+  | {
+      id: string;
+      type: "workspace.file.binary.write";
+      payload: WorkspaceFileBinaryWritePayload;
     }
   | {
       id: string;
@@ -206,6 +273,16 @@ export function isHostCommand(value: unknown): value is HostCommand {
       return isSaveTaskConfigurationPayload(value.payload);
     case "connection.credential.available":
       return isConnectionCredentialPayload(value.payload);
+    case "workspace.files.list":
+      return isWorkspaceFilesPayload(value.payload);
+    case "workspace.file.read":
+      return isWorkspaceFileReadPayload(value.payload);
+    case "workspace.file.write":
+      return isWorkspaceFileWritePayload(value.payload);
+    case "workspace.file.binary.read":
+      return isWorkspaceFileReadPayload(value.payload);
+    case "workspace.file.binary.write":
+      return isWorkspaceFileBinaryWritePayload(value.payload);
     case "task.abort":
       return (
         isRecord(value.payload) &&
@@ -221,6 +298,49 @@ export function isHostCommand(value: unknown): value is HostCommand {
     default:
       return false;
   }
+}
+
+function isWorkspaceFileReadPayload(
+  value: unknown,
+): value is WorkspaceFileReadPayload {
+  return (
+    isRecord(value) &&
+    typeof value.workspace === "string" &&
+    typeof value.relativePath === "string"
+  );
+}
+
+function isWorkspaceFileWritePayload(
+  value: unknown,
+): value is WorkspaceFileWritePayload {
+  return (
+    isRecord(value) &&
+    typeof value.workspace === "string" &&
+    typeof value.relativePath === "string" &&
+    typeof value.content === "string"
+  );
+}
+
+function isWorkspaceFileBinaryWritePayload(
+  value: unknown,
+): value is WorkspaceFileBinaryWritePayload {
+  return (
+    isRecord(value) &&
+    typeof value.workspace === "string" &&
+    typeof value.relativePath === "string" &&
+    typeof value.contentBase64 === "string"
+  );
+}
+
+function isWorkspaceFilesPayload(
+  value: unknown,
+): value is WorkspaceFilesPayload {
+  return (
+    isRecord(value) &&
+    typeof value.workspace === "string" &&
+    optionalString(value.relativePath) &&
+    optionalString(value.query)
+  );
 }
 
 function isConnectionCredentialPayload(

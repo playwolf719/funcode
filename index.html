@@ -11,10 +11,23 @@
     <script type="module" src="/src/main.ts" defer></script>
   </head>
   <body>
-    <div class="app-shell" data-inspector-collapsed="true">
+    <div
+      class="app-shell"
+      data-inspector-collapsed="true"
+      data-project-browser-collapsed="true"
+    >
       <header class="topbar">
         <div class="topbar__identity">
-          <strong>FunCode</strong>
+          <div class="topbar__brand">
+            <img
+              class="topbar__logo"
+              src="/src/assets/funcode-icon-v2.png"
+              width="36"
+              height="36"
+              alt=""
+            />
+            <strong>FunCode</strong>
+          </div>
           <span>Local coding agent workbench</span>
         </div>
       </header>
@@ -123,17 +136,18 @@
           </div>
         </form>
       </main>
+    </div>
 
-      <aside class="inspector" aria-hidden="true" inert>
+    <aside class="inspector" aria-hidden="true" inert>
         <header class="inspector__header">
-          <strong>Run configuration</strong>
+          <strong>配置</strong>
           <button
             class="icon-button"
             id="inspector-toggle"
             type="button"
-            aria-label="Collapse run configuration"
+            aria-label="Close configuration"
           >
-            <i class="ph ph-caret-double-right" aria-hidden="true"></i>
+            <i class="ph ph-x" aria-hidden="true"></i>
           </button>
         </header>
 
@@ -271,15 +285,170 @@
             </p>
           </div>
         </div>
-      </aside>
-      <button
-        class="inspector-reopen"
-        id="inspector-reopen"
-        type="button"
-        aria-label="Open run configuration"
-      >
-        <i class="ph ph-sliders-horizontal" aria-hidden="true"></i>
-      </button>
-    </div>
+    </aside>
+
+    <aside class="project-browser-panel" aria-hidden="true" inert>
+        <header class="project-browser-panel__header">
+          <strong id="project-browser-panel-title">项目文件</strong>
+          <button
+            class="icon-button"
+            id="project-browser-toggle"
+            type="button"
+            aria-label="Close project files"
+          >
+            <i class="ph ph-x" aria-hidden="true"></i>
+          </button>
+        </header>
+
+        <section
+          class="project-browser"
+          id="project-browser-view"
+          aria-labelledby="project-browser-title"
+        >
+          <div class="project-browser__heading">
+            <div>
+              <strong id="project-browser-title">当前项目</strong>
+              <p id="project-browser-path">尚未选择项目文件夹</p>
+            </div>
+          </div>
+
+          <label class="project-browser__search" for="project-file-search">
+            <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
+            <input
+              id="project-file-search"
+              type="search"
+              placeholder="搜索项目文件…"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </label>
+
+          <div
+            class="project-tree"
+            id="project-tree"
+            role="tree"
+            aria-label="当前项目文件"
+            aria-busy="false"
+          ></div>
+
+          <footer class="project-browser__footer">
+            <label class="project-browser__auto-refresh">
+              <span>自动刷新</span>
+              <input id="project-auto-refresh" type="checkbox" checked />
+              <span class="project-browser__switch" aria-hidden="true"></span>
+            </label>
+            <button
+              class="project-browser__refresh"
+              id="refresh-project-files"
+              type="button"
+              aria-label="刷新项目文件"
+              title="刷新项目文件"
+            >
+              <i class="ph ph-arrow-clockwise" aria-hidden="true"></i>
+            </button>
+          </footer>
+        </section>
+
+        <section class="file-editor" id="file-editor" aria-labelledby="file-editor-name" hidden>
+          <header class="file-editor__toolbar">
+            <button
+              class="file-editor__back"
+              id="close-file-editor"
+              type="button"
+              aria-label="返回项目文件"
+              title="返回项目文件"
+            >
+              <i class="ph ph-arrow-left" aria-hidden="true"></i>
+            </button>
+            <div class="file-editor__identity">
+              <strong id="file-editor-name">未选择文件</strong>
+              <span id="file-editor-path"></span>
+            </div>
+          </header>
+
+          <div class="file-editor__body">
+            <div class="file-editor__state" id="file-editor-state" hidden></div>
+            <textarea
+              id="file-editor-content"
+              aria-label="文件内容"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+            ></textarea>
+            <iframe
+              class="pdf-preview"
+              id="pdf-preview"
+              title="PDF 预览"
+              hidden
+            ></iframe>
+            <div class="image-preview" id="image-preview" hidden>
+              <img id="image-preview-content" alt="" />
+            </div>
+            <div class="docx-editor" id="docx-editor" hidden>
+              <div class="docx-editor__mode" role="tablist" aria-label="DOCX 查看模式">
+                <button
+                  id="docx-preview-tab"
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                >
+                  <i class="ph ph-eye" aria-hidden="true"></i>
+                  排版预览
+                </button>
+                <button
+                  id="docx-edit-tab"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  <i class="ph ph-pencil-simple" aria-hidden="true"></i>
+                  编辑文字
+                </button>
+                <span>编辑段落文字时会保留原文档中的图片和基础样式</span>
+              </div>
+              <div
+                class="docx-editor__preview"
+                id="docx-preview"
+                role="tabpanel"
+                aria-label="DOCX 排版预览"
+              ></div>
+              <textarea
+                class="docx-editor__content"
+                id="docx-editor-content"
+                aria-label="DOCX 段落文字"
+                autocomplete="off"
+                spellcheck="true"
+                hidden
+              ></textarea>
+            </div>
+          </div>
+
+          <footer class="file-editor__footer">
+            <span class="file-editor__status" id="file-editor-status" aria-live="polite"></span>
+            <button class="file-editor__save" id="save-project-file" type="button" disabled>
+              <i class="ph ph-floppy-disk" aria-hidden="true"></i>
+              <span>保存</span>
+              <kbd>⌘S</kbd>
+            </button>
+          </footer>
+        </section>
+    </aside>
+
+    <button
+      class="project-browser-reopen"
+      id="project-browser-reopen"
+      type="button"
+      aria-label="Open project files"
+    >
+      <i class="ph ph-folder-simple" aria-hidden="true"></i>
+    </button>
+    <button
+      class="inspector-reopen"
+      id="inspector-reopen"
+      type="button"
+      aria-label="Open run configuration"
+    >
+      <i class="ph ph-sliders-horizontal" aria-hidden="true"></i>
+    </button>
   </body>
 </html>

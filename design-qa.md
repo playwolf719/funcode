@@ -1,80 +1,54 @@
-# FunCode UI Design QA
+# FunCode Project Browser Design QA
 
-- Source visual truth: user-provided FunCode design references plus the latest instruction that Run configuration must start collapsed.
-- Implementation screenshot: `qa/config-collapsed-default.png`
-- Viewport: 1536 × 1024
-- State: light theme, empty task state, Run configuration collapsed by default.
-- Comparison method: the referenced FunCode layout, latest configuration-state instruction, and browser-rendered implementation screenshot were reviewed together at the same 1536 × 1024 viewport.
+- Source visual truth: `/Users/dengchenbo/.codex/generated_images/019f827b-0ac0-7f71-b9b8-43d23a5771c8/exec-4b08bebb-cfd3-4ed2-b15c-5ba3e86b324d.png`
+- Browser-rendered implementation: `qa/project-browser-desktop-final.png`
+- Combined visual comparison: `qa/project-browser-comparison-final.png`
+- Viewport: 1600 × 900 for the final desktop capture; responsive checks at 1000 × 760 and 700 × 760.
+- State: light theme, configuration open, current project set to `~/Downloads/other`, root expanded, `my` expanded, auto-refresh enabled in the final desktop capture.
 
 ## Full-view comparison evidence
 
-The final implementation preserves the existing 62 px top bar, 380 px task sidebar, white workspace, centered empty state, three example actions, and bottom 700 px composer. The Run configuration inspector now starts collapsed, allowing the workspace to consume the released width while a clear 40 px configuration button remains at the top right.
+The side-by-side comparison preserves the existing FunCode shell while matching the selected preview's primary change: an active blue configuration control above a floating white right-side drawer. The drawer has the same light border, restrained shadow, compact title row, project path, outlined open-folder action, search field, indented file tree, and refresh footer. The implementation intentionally retains the production configuration fields below the new project-browser module; the generated preview only showed the new module.
+
+The source's center workspace contains a completed task while the browser implementation shows the existing empty-task state. This is test-data drift outside the requested configuration module and does not change the drawer's size, hierarchy, or interaction.
 
 ## Focused region comparison evidence
 
-The top-right region was checked directly at native scale: the expanded 365 px inspector is absent on first render and the configuration reopen control remains visible with ample clearance. A separate crop was not required because the collapsed state and workspace expansion are clearly legible in the 1536 × 1024 capture.
+The right-side drawer was reviewed at native capture scale and in `qa/project-browser-comparison-final.png`. The active settings button, drawer alignment, close affordance, typography hierarchy, file indentation, row density, icon family, enabled toggle, and refresh affordance match the source intent. A separate crop was unnecessary because the drawer occupies roughly one quarter of each normalized comparison frame and all important labels and controls remain legible.
 
 ## Required fidelity surfaces
 
-- Fonts and typography: passed. System sans-serif fallbacks reproduce the reference's compact desktop UI hierarchy; heading weight, label scale, line height, wrapping, truncation, and antialiasing are consistent.
-- Spacing and layout rhythm: passed. Column widths, top-bar height, composer dimensions, control heights, panel padding, borders, radii, and vertical field rhythm match the reference without overflow.
-- Colors and visual tokens: passed. White and near-white surfaces, cool gray dividers, navy text, indigo actions, and semantic task/status colors map cleanly to the source.
-- Image quality and asset fidelity: passed. The empty-state illustration is a project-local raster asset with the correct editor/plant/mug subject, indigo monoline treatment, crop, sharpness, and white background. UI icons use one consistent Phosphor icon family.
-- Copy and content: passed. Empty-state guidance, task examples, run-configuration labels, helper text, and action names match the intended product workflow.
-- Interaction states: passed. Run configuration initializes collapsed, expands and collapses successfully, transfers keyboard focus to the visible control, and removes hidden settings from keyboard interaction with `inert`. Other existing controls remain unchanged.
-- Accessibility: passed. Semantic labels, keyboard-focus indicators, reduced-motion handling, alt treatment, and practical target sizes are present.
-- Responsive behavior: passed at 1000 × 800, 700 × 800, and 390 × 844. The inspector and sidebar collapse at appropriate breakpoints, examples wrap, and the primary composer remains visible without horizontal overflow.
+- Fonts and typography: passed. The existing Inter/system stack, weights, compact labels, path truncation, file-name ellipsis, and Chinese UI text preserve the source hierarchy.
+- Spacing and layout rhythm: passed. The floating drawer no longer compresses the workspace, its top offset leaves room for the active configuration button, and the project tree has enough height to match the preview's airy vertical rhythm.
+- Colors and visual tokens: passed. Existing FunCode white, cool-gray, navy, and indigo tokens are reused. Active, hover, disabled, loading, and error states remain coherent.
+- Image quality and asset fidelity: passed. No new raster assets were required. Existing illustration assets remain untouched, and every new interface icon comes from the project's Phosphor icon library.
+- Copy and content: passed. New labels use the approved preview copy: `配置`, `当前项目`, `打开文件夹`, `搜索项目文件…`, and `自动刷新`.
+- Icons: passed. Folder, open-folder, file-type, search, refresh, close, disclosure, and settings icons share one consistent icon family and optical weight.
+- States and interactions: passed. Configuration open/closed state, folder expansion, project search, manual refresh, automatic-refresh toggle, loading, empty folder, truncated result, and read-error states are implemented.
+- Accessibility: passed. The drawer uses `inert` and `aria-hidden` when closed, the tree exposes tree-item expansion state, busy state is announced, inputs and icon buttons have accessible names, focus indicators remain visible, and reduced-motion preferences are honored.
+- Responsive behavior: passed. `qa/project-browser-1000.png` and `qa/project-browser-700.png` show the drawer remaining usable without horizontal overflow; at narrow width it becomes a near-full-width overlay with an independently scrollable body.
 
 ## Comparison history
 
 ### Pass 1
 
-- Earlier finding [P1]: hiding the task header let the composer occupy the workspace's flexible grid row, stretching it far beyond the source height.
-- Fix: assigned the header, transcript, and composer to explicit grid rows.
-- Post-fix evidence: `qa/implementation-pass-2.png`; composer returned to a 142 px surface.
-- Earlier finding [P1]: browser preview lacked the Tauri host, producing an error notice and exposing custom provider fields that crowded the inspector.
-- Fix: added a read-only browser-preview context while preserving the Tauri initialization path.
-- Post-fix evidence: `qa/implementation-pass-2.png`; the empty state renders cleanly with the default model.
+- Earlier finding [P2]: the first implementation opened the drawer immediately below the top bar and hid the settings control, while the selected preview kept an active settings button above a lower floating drawer.
+- Fix: retained the settings control in its active blue state, moved the drawer below it, and changed the drawer header action to a close icon.
+- Post-fix visual evidence: `qa/project-browser-desktop-final.png` and `qa/project-browser-comparison-final.png`.
 
-### Pass 2
+- Earlier finding [P2]: the first project tree collapsed vertically around its content, exposing the existing Agent section too early and making the new module denser than the preview.
+- Fix: gave the tree a viewport-responsive minimum height and preserved internal scrolling for large projects.
+- Post-fix visual evidence: `qa/project-browser-desktop-final.png`.
 
-- Earlier finding [P2]: the empty-state content was top-aligned inside a full-height task transcript, placing the illustration and examples too high.
-- Fix: centered the empty state within the transcript while retaining the bottom composer row.
-- Post-fix evidence: `qa/implementation-pass-3.png`; the heading and examples align with the reference.
-- Earlier finding [P2]: run-configuration fields were vertically denser than the reference, especially between Mode, Sandbox, Network, and Environment.
-- Fix: increased helper-to-field spacing and section padding.
-- Post-fix evidence: `qa/implementation-pass-3.png`; the environment and advanced settings align with the source's lower-panel rhythm.
+### Final interaction pass
 
-### Final pass
-
-- Browser-rendered implementation: `qa/implementation-final.png`
-- Primary interactions tested: example prompt fill, search open, Done filter, inspector collapse, inspector reopen.
-- Console errors checked: none.
-- Production build and typecheck: passed.
-- Remaining P0/P1/P2 findings: none.
-
-### Annotation cleanup pass
-
-- Requested change: remove the top-right Docs/Settings/profile group and the left All/Open/Done filters.
-- Fix: removed both HTML regions, their unused CSS, and obsolete task-filter state and event logic.
-- Post-fix evidence: `qa/implementation-cleanup.png`.
-- Remaining task search tested: opens successfully.
-- Console errors checked: none.
-- Production build and typecheck: passed.
-- Remaining P0/P1/P2 findings: none.
-
-### Default-collapsed configuration pass
-
-- Requested change: do not expand Run configuration on initial load.
-- Fix: initialized the app shell in the collapsed state, exposed the reopen action immediately, and marked the hidden inspector `inert` and `aria-hidden`.
-- Post-fix evidence: `qa/config-collapsed-default.png`.
-- Interactions tested: default collapsed state, expand, collapse again, keyboard-focus transfer.
-- Console errors checked: none.
-- Production build and typecheck: passed.
+- Primary interactions tested in the browser: open configuration, expand `my`, search for `tag`, clear search, manually refresh expanded directories, and disable auto-refresh.
+- Actual sidecar behavior tested separately against the bundled protocol: root listing, nested `src` listing, recursive search, and rejection of `../` path traversal.
+- Console/runtime check: no error overlay or failed application interaction appeared during the browser run. Direct console-log extraction was not repeated after the browser stopped local-page access; production typecheck, bundle, and build all passed.
 - Remaining P0/P1/P2 findings: none.
 
 ## Follow-up polish
 
-- [P3] The generated empty-state illustration has slightly fuller plant and mug details than the source illustration. It remains within the same art direction and does not alter hierarchy or usability.
+- [P3] The generated source shows a completed-task center state while the final browser capture uses the app's empty-task state. This does not affect the implemented configuration module.
 
 final result: passed
