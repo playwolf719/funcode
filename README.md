@@ -4,6 +4,13 @@
 
 FunCode 是一个基于 Tauri 2 的桌面工作台。它通过由 Rust 管理的 Node.js Sidecar 集成官方 Cline SDK。WebView 不会直接获得 Shell 访问权限，命令与事件通过一套精简、带版本控制的 JSON Lines 协议传输。
 
+## 界面预览
+
+<p align="center">
+  <img src="qa/implementation-final.png" alt="FunCode 任务工作台" width="49%" />
+  <img src="qa/project-browser-desktop-final.png" alt="FunCode 项目文件浏览器" width="49%" />
+</p>
+
 ## 架构
 
 ```text

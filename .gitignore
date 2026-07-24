@@ -29,3 +29,5 @@ src-tauri/binaries/*
 
 /storage/*
 !/storage/.gitkeep
+
+tmp

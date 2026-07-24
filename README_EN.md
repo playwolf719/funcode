@@ -6,6 +6,13 @@ FunCode is a Tauri 2 desktop workbench that embeds the official Cline SDK in a
 Rust-managed Node.js sidecar. The WebView never receives direct shell access:
 commands and events cross a small, versioned JSON-lines protocol.
 
+## Preview
+
+<p align="center">
+  <img src="qa/implementation-final.png" alt="FunCode task workbench" width="49%" />
+  <img src="qa/project-browser-desktop-final.png" alt="FunCode project file browser" width="49%" />
+</p>
+
 ## Architecture
 
 ```text
